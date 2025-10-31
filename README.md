@@ -1,7 +1,7 @@
 NextSoftware2 used in JVET CfE
 ==============================
 
-This software package has been used to generate the two Call for Evidence responses described in [JVET-AN0267](https://jvet-experts.org/doc_end_user/current_document.php?id=16250).
+This software package has been used to generate the two Call for Evidence responses from Ericsson, Fraunhofer HHI and Nokia, described in [JVET-AN0267](https://jvet-experts.org/doc_end_user/current_document.php?id=16250).
 
 The source code is stored in a Git repository. The most recent version can be retrieved using the following commands:
 
