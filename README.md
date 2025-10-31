@@ -1,18 +1,13 @@
-NX2 reference software for future video coding
+NextSoftware2 used in JVET CfE
 ==============================
 
-This software package is the reference software for Rec. ITU-T H.266 | ISO/IEC 23090-3 Versatile Video Coding (VVC). The reference software includes both encoder and decoder functionality.
-
-Reference software is useful in aiding users of a video coding standard to establish and test conformance and interoperability, and to educate users and demonstrate the capabilities of the standard. For these purposes, this software is provided as an aid for the study and implementation of Versatile Video Coding.
-
-The software has been jointly developed by the ITU-T Video Coding Experts Group (VCEG, Question 6 of ITU-T Study Group 16) and the ISO/IEC Moving Picture Experts Group (MPEG Joint Video Coding Team(s) with ITU-T SG 16, Working Group 5 of Subcommittee 29 of ISO/IEC Joint Technical Committee 1).
-
-A software manual, which contains usage instructions, can be found in the "doc" subdirectory of this software package.
+This software package has been used to generate the two Call for Evidence responses described in [JVET-AN0267](https://jvet-experts.org/doc_end_user/current_document.php?id=16250).
 
 The source code is stored in a Git repository. The most recent version can be retrieved using the following commands:
+
 ```bash
-git clone https://vcgit.hhi.fraunhofer.de/jvet/nextsoftware2.git
-cd NextSoftware2 
+git clone https://vcgit.hhi.fraunhofer.de/jvet-ahg-ecbvc/JVET-AN0267.git
+cd JVET-AN0267
 ```
 
 Build instructions
@@ -41,13 +36,13 @@ mkdir build
 Use one of the following CMake commands, based on your platform. Feel free to change the commands to satisfy
 your needs.
 
-**Windows Visual Studio 2015/17/19 64 Bit:**
+**Windows Visual Studio 17/19/22 64 Bit:**
 
-Use the proper generator string for generating Visual Studio files, e.g. for VS 2015:
+Use the proper generator string for generating Visual Studio files, e.g. for VS 2022:
 
 ```bash
 cd build
-cmake .. -G "Visual Studio 14 2015 Win64"
+cmake .. -G "Visual Studio 17 2022 Win64"
 ```
 
 Then open the generated solution file in MS Visual Studio.
@@ -69,9 +64,9 @@ For generating Makefiles with optional non-default compilers, use the following 
 
 ```bash
 cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-9 -DCMAKE_CXX_COMPILER=g++-9
+cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13
 ```
-In this example the brew installed GCC 9 is used for a release build.
+In this example the brew installed GCC 13 is used for a release build.
 
 **Linux**
 
@@ -96,10 +91,6 @@ For more details, refer to the CMake documentation: https://cmake.org/cmake/help
 Build instructions for make
 ---------------------------
 
-**Note:** The build instructions in this section require the make tool and Python to be installed, which are
-part of usual Linux and macOS environments. See below for installation instruction for Python and GnuWin32 
-on Windows.
-
 Open a command prompt on your system and change into the root directory of this project.
 
 To use the default system compiler simply call:
@@ -116,25 +107,6 @@ Open an MSYS MinGW 64-Bit terminal and change into the root directory of this pr
 
 Call:
 ```bash
-make all toolset=gcc
-```
-
-The following tools need to be installed for MSYS2 and MinGW:
-
-Download CMake: http://www.cmake.org/ and install it.
-
-Python and GnuWin32 are not mandatory, but they simplify the build process for the user.
-
-python:    https://www.python.org/downloads/release/python-371/
-
-gnuwin32:  https://sourceforge.net/projects/getgnuwin32/files/getgnuwin32/0.6.30/GetGnuWin32-0.6.3.exe/download
-
-To use MinGW, install MSYS2: http://repo.msys2.org/distrib/msys2-x86_64-latest.exe
-
-Installation instructions: https://www.msys2.org/
-
-Install the needed toolchains:
-```bash
-pacman -S --needed base-devel mingw-w64-i686-toolchain mingw-w64-x86_64-toolchain git subversion mingw-w64-i686-cmake mingw-w64-x86_64-cmake
+make all
 ```
 
