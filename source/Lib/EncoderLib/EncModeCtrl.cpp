@@ -147,7 +147,13 @@ bool EncModeCtrl::isLumaNonBoundaryCu(const Partitioner& partitioner, SizeType p
 }
 #endif
 
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+void EncModeCtrl::xGetMinMaxQP( int& minQP, int& maxQP,
+                                double& deltaQPForLambda,
+                                const CodingStructure& cs, const Partitioner& partitioner, const int baseQP, const SPS& sps, const PPS& pps, const PartSplit splitMode)
+#else
 void EncModeCtrl::xGetMinMaxQP( int& minQP, int& maxQP, const CodingStructure& cs, const Partitioner &partitioner, const int baseQP, const SPS& sps, const PPS& pps, const PartSplit splitMode )
+#endif
 {
   const EncType encType = dynamic_cast<const EncLib*>(m_pcEncCfg)->getEncType();
   if (m_pcEncCfg->getDPF() && encType == ENC_FULL && cs.slice->getSliceType() != I_SLICE)
@@ -176,10 +182,78 @@ void EncModeCtrl::xGetMinMaxQP( int& minQP, int& maxQP, const CodingStructure& c
     maxQP               = Clip3(-sps.getQpBDOffset(ChannelType::LUMA), MAX_QP, baseQP + deltaQP);
     Position pos = partitioner.currQgPos;
     const int ctuSize = sps.getCTUSize();
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+    // BIM offset derived on CTU basis in full resolution
+    // to get correct CTU in full resolution the position in the low resolution need to be scaled
+    double scaleWidth = (double)sps.getMaxPicWidthInLumaSamples() / (double)cs.picture->lwidth();
+    double scaleHeight = (double)sps.getMaxPicHeightInLumaSamples() / (double)cs.picture->lheight();
+    int    blockId;
+    int    thePosY = (int)((double)pos.y * scaleHeight + 0.5);
+    int    thePosX = (int)((double)pos.x * scaleWidth + 0.5);
+    blockId = (thePosY / m_pcEncCfg->getBIMUnitSize()) *
+      ((sps.getMaxPicWidthInLumaSamples() + m_pcEncCfg->getBIMUnitSize() - 1) / m_pcEncCfg->getBIMUnitSize()) +
+      (thePosX / m_pcEncCfg->getBIMUnitSize());
+    const double* bimPtr = m_bimQPMap->count(cs.slice->getPOC()) ? m_bimQPMap->at(cs.slice->getPOC()) : nullptr;
+    if (m_pcEncCfg->getBIM() > 0)
+    {
+      double avgBimOffset = 0.0;
+      double scaleFactor = (scaleWidth + scaleHeight) / 2;
+      // now we need to derive an average BIM offset in the full resolution that corresponds to a scaled size
+      int    maxY = (int)(ctuSize * scaleHeight / m_pcEncCfg->getBIMUnitSize());
+      int    maxX = (int)(ctuSize * scaleWidth / m_pcEncCfg->getBIMUnitSize());
+      // make sure that the BIM block is inside the picture width and height
+      if ((thePosY + maxY * m_pcEncCfg->getBIMUnitSize()) > sps.getMaxPicHeightInLumaSamples())
+      {
+        int reduceHeight = (thePosY + (maxY - 1) * m_pcEncCfg->getBIMUnitSize()) - sps.getMaxPicHeightInLumaSamples();
+        int reduceY = (reduceHeight + m_pcEncCfg->getBIMUnitSize()) / m_pcEncCfg->getBIMUnitSize();
+        maxY = maxY - reduceY;
+      }
+      if ((thePosX + maxX * m_pcEncCfg->getBIMUnitSize()) > sps.getMaxPicWidthInLumaSamples())
+      {
+        int reduceWidth = (thePosX + (maxX - 1) * m_pcEncCfg->getBIMUnitSize()) - sps.getMaxPicWidthInLumaSamples();
+        int reduceX = (reduceWidth + m_pcEncCfg->getBIMUnitSize()) / m_pcEncCfg->getBIMUnitSize();
+        maxX = maxX - reduceX;
+      }
+      for (int y = 0; y < maxY * m_pcEncCfg->getBIMUnitSize(); y = y + m_pcEncCfg->getBIMUnitSize())
+      {
+        for (int x = 0; x < maxX * m_pcEncCfg->getBIMUnitSize(); x = x + m_pcEncCfg->getBIMUnitSize())
+        {
+          int theBlockId = blockId +
+            (y / m_pcEncCfg->getBIMUnitSize()) *
+            ((sps.getMaxPicWidthInLumaSamples() + m_pcEncCfg->getBIMUnitSize() - 1) / m_pcEncCfg->getBIMUnitSize()) +
+            (x / m_pcEncCfg->getBIMUnitSize());
+          int theBimOffset = (int)(bimPtr ? bimPtr[theBlockId] : 0);
+          avgBimOffset += theBimOffset;
+        }
+      }
+      if (maxY * maxX > 0)
+      {
+        avgBimOffset = avgBimOffset / (double)(maxY * maxX);
+      }
+      else
+      {
+        avgBimOffset = 0;
+      }
+      avgBimOffset = avgBimOffset / scaleFactor;
+
+      if (m_pcEncCfg->getBIM() == 1)
+      {
+        int intAvgBimOffset = (int)(0.5 + avgBimOffset);
+        deltaQPForLambda = avgBimOffset - (double)intAvgBimOffset;
+        minQP += intAvgBimOffset;
+        maxQP += intAvgBimOffset;
+      }
+      else if (m_pcEncCfg->getBIM() == 2)
+      {
+        deltaQPForLambda = avgBimOffset;
+      }
+    }
+#else
     const int ctuId = ( pos.y / ctuSize ) * ( ( cs.picture->lwidth() + ctuSize - 1 ) / ctuSize ) + ( pos.x / ctuSize );
     const int bimOffset = getBIMOffset( m_slice->getPOC(), ctuId );
     minQP += bimOffset;
     maxQP += bimOffset;
+#endif
   }
   else if( qgEnableChildren ) // more splits and not the deepest QG level
   {
@@ -1255,7 +1329,11 @@ void EncModeCtrlMTnoRQT::initCTUEncoding( const Slice &slice )
   }
 }
 
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+void EncModeCtrlMTnoRQT::initCULevel(Partitioner& partitioner, const CodingStructure& cs, double& deltaQPForLambda)
+#else
 void EncModeCtrlMTnoRQT::initCULevel( Partitioner &partitioner, const CodingStructure& cs )
+#endif
 {            
   // Min/max depth
   unsigned minDepth = 0;
@@ -1450,7 +1528,11 @@ void EncModeCtrlMTnoRQT::initCULevel( Partitioner &partitioner, const CodingStru
   int minQP = baseQP;
   int maxQP = baseQP;
 
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  xGetMinMaxQP(minQP, maxQP, deltaQPForLambda, cs, partitioner, baseQP, *cs.sps, *cs.pps, CU_QUAD_SPLIT);
+#else
   xGetMinMaxQP( minQP, maxQP, cs, partitioner, baseQP, *cs.sps, *cs.pps, CU_QUAD_SPLIT );
+#endif
   bool checkIbc = true;
   if (partitioner.chType == ChannelType::CHROMA)
   {
@@ -1484,7 +1566,11 @@ void EncModeCtrlMTnoRQT::initCULevel( Partitioner &partitioner, const CodingStru
       }
     }
     m_ComprCUCtxList.back().testModes.push_back({ ETM_POST_DONT_SPLIT });
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+    xGetMinMaxQP(minQP, maxQP, deltaQPForLambda, cs, partitioner, baseQP, *cs.sps, *cs.pps, CU_DONT_SPLIT);
+#else
     xGetMinMaxQP(minQP, maxQP, cs, partitioner, baseQP, *cs.sps, *cs.pps, CU_DONT_SPLIT);
+#endif
     int  lowestQP = minQP;
     for (int qpLoop = maxQP; qpLoop >= minQP; qpLoop--)
     {
@@ -1546,7 +1632,11 @@ void EncModeCtrlMTnoRQT::initCULevel( Partitioner &partitioner, const CodingStru
 
   int minQPq = minQP;
   int maxQPq = maxQP;
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  xGetMinMaxQP(minQP, maxQP, deltaQPForLambda, cs, partitioner, baseQP, *cs.sps, *cs.pps, CU_BT_SPLIT);
+#else
   xGetMinMaxQP( minQP, maxQP, cs, partitioner, baseQP, *cs.sps, *cs.pps, CU_BT_SPLIT );
+#endif
 #if JVET_AH0135_TEMPORAL_PARTITIONING
   if ( canBv 
 #if JVET_AI0087_BTCUS_RESTRICTION 
@@ -1623,7 +1713,11 @@ void EncModeCtrlMTnoRQT::initCULevel( Partitioner &partitioner, const CodingStru
     return;
   }
 #endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  xGetMinMaxQP( minQP, maxQP, deltaQPForLambda, cs, partitioner, baseQP, *cs.sps, *cs.pps, CU_DONT_SPLIT );
+#else
   xGetMinMaxQP( minQP, maxQP, cs, partitioner, baseQP, *cs.sps, *cs.pps, CU_DONT_SPLIT );
+#endif
 
   int  lowestQP = minQP;
 

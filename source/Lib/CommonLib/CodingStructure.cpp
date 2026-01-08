@@ -778,32 +778,27 @@ void CodingStructure::reconstructPicture(const CompArea &carea, std::vector<Pel>
   }
 #endif
 
-  // 1. normal picture
-  if (1)
+ 
+  PelBuf picRecoBuff = picture->getRecoBuf(carea);
+
+  if (lmcsEnable)
   {
-    PelBuf picRecoBuff = picture->getRecoBuf(carea);
-
-    if (lmcsEnable)
-    {
-      picRecoBuff.rspSignal(getPredBuf(carea), pLUT);
+     picRecoBuff.rspSignal(getPredBuf(carea), pLUT);
 #if JVET_AG0145_ADAPTIVE_CLIPPING
-      picRecoBuff.reconstruct(picRecoBuff, resiCS->getResiBuf(carea), clpRng);
+     picRecoBuff.reconstruct(picRecoBuff, resiCS->getResiBuf(carea), clpRng);
 #else
-      picRecoBuff.reconstruct(picRecoBuff, resiCS->getResiBuf(carea), slice->clpRng(compID));
+     picRecoBuff.reconstruct(picRecoBuff, resiCS->getResiBuf(carea), slice->clpRng(compID));
 #endif
-    }
-    else
-    {
-#if JVET_AG0145_ADAPTIVE_CLIPPING
-      picRecoBuff.reconstruct(getPredBuf(carea), resiCS->getResiBuf(carea), clpRng);
-#else
-      picRecoBuff.reconstruct(getPredBuf(carea), resiCS->getResiBuf(carea), slice->clpRng(compID));
-#endif
-    }
-
-    return;
   }
-
+  else
+  {
+#if JVET_AG0145_ADAPTIVE_CLIPPING
+     picRecoBuff.reconstruct(getPredBuf(carea), resiCS->getResiBuf(carea), clpRng);
+#else
+     picRecoBuff.reconstruct(getPredBuf(carea), resiCS->getResiBuf(carea), slice->clpRng(compID));
+#endif
+  }
+ return;
 }
 
 bool CodingStructure::isDecomp( const Position &pos, const ChannelType effChType )

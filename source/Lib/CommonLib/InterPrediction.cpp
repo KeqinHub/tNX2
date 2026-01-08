@@ -3633,9 +3633,8 @@ void InterPrediction::xPredInterBlk(const ComponentID compID, const PredictionUn
     {
       wrapRef = wrapClipMv(mv, pu.blocks[0].pos(), pu.blocks[0].size(), pu.cs->sps, pu.cs->pps);
     }
-#if IF_12TAP_SIMD
+
     bool useAltHpelIf = pu.cu->imv == IMV_HPEL;
-#endif
     int xFrac = mv.hor & ((1 << shiftHor) - 1);
     int yFrac = mv.ver & ((1 << shiftVer) - 1);
 
@@ -5820,11 +5819,7 @@ void InterPrediction::applyBiOptFlow(const PredictionUnit &pu, const CPelUnitBuf
 #if MULTI_PASS_DMVR_EXTENSION
   int scaleBDOF = 2;
   int scaleBDOFLog2 = 1;
-  int iteIdx = 0;
-  if (true)
-  {
-    iteIdx = 1;
-  }
+  int iteIdx = 1;
 #if INTER_LIC
   if (pu.cu->licFlag)
   {
@@ -5903,19 +5898,10 @@ void InterPrediction::applyBiOptFlow(const PredictionUnit &pu, const CPelUnitBuf
 #endif
 #if MULTI_PASS_DMVR_EXTENSION
     bool simBIOParameter = true;
-    if (true)
-    {
-      g_pelBufOP.calcBIOParameterHighPrecision(srcY0, srcY1, gradX0, gradX1, gradY0, gradY1, widthG, heightG, src0Stride, src1Stride, widthG,
-                                               bitDepth, m_piDotProduct1, m_piDotProduct2, m_piDotProduct3, m_piDotProduct5, m_piDotProduct6, m_dI
-                                               ,m_Gx, m_Gy
-                                               );
-    }
-    else
-    {
-      g_pelBufOP.calcBIOParameter(srcY0, srcY1, gradX0, gradX1, gradY0, gradY1, widthG, heightG, src0Stride, src1Stride, widthG,
-                                  bitDepth, m_absGx, m_absGy, m_dIx, m_dIy, m_signGxGy, m_dI);
-      simBIOParameter = true;
-    }
+    g_pelBufOP.calcBIOParameterHighPrecision(srcY0, srcY1, gradX0, gradX1, gradY0, gradY1, widthG, heightG, src0Stride, src1Stride, widthG,
+      bitDepth, m_piDotProduct1, m_piDotProduct2, m_piDotProduct3, m_piDotProduct5, m_piDotProduct6, m_dI
+      ,m_Gx, m_Gy
+    );
 #else
     g_pelBufOP.calcBIOParameter(srcY0, srcY1, gradX0, gradX1, gradY0, gradY1, widthG, heightG, src0Stride, src1Stride, widthG,
                                 bitDepth, m_absGx, m_absGy, m_dIx, m_dIy, m_signGxGy, m_dI);
@@ -10445,7 +10431,9 @@ void InterPrediction::bmAdaptiveAffineIntSearch(const PredictionUnit& pu, Mv(&mv
     for (int list = 0; list < 2; list++)
     {
       mvInitial[list] = it->m_mv[list];
-      xBDMVRFillBlkPredPelBuffer(subPu, *m_bmRefPic[list], mvInitial[list] - mvPreInterOffset, predBuf[list], pu.cs->slice->clpRng(COMPONENT_Y)); //bi-linear interpolation
+
+      const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio(RefPicList(list), subPu.refIdx[RefPicList(list)]);
+      xBDMVRFillBlkPredPelBuffer(subPu, *m_bmRefPic[list], mvInitial[list] - mvPreInterOffset, predBuf[list], pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatio); //bi-linear interpolation
     }
     Distortion currSubBlkCost;
     Distortion bestSubBlkCostL0 = std::numeric_limits<Distortion>::max();
@@ -17266,7 +17254,7 @@ void AffineMergeCtx::setAffMergeInfo(PredictionUnit &pu, int candIdx) const
 #endif
 
 #if MULTI_PASS_DMVR
-void InterPrediction::xBDMVRFillBlkPredPelBuffer(const PredictionUnit& pu, const Picture& refPic, const Mv& _mv, PelUnitBuf& dstBuf, const ClpRng& clpRng)
+void InterPrediction::xBDMVRFillBlkPredPelBuffer(const PredictionUnit& pu, const Picture& refPic, const Mv& _mv, PelUnitBuf& dstBuf, const ClpRng& clpRng, const ScalingRatio *scalingRatio)
 {
   const ComponentID compID = COMPONENT_Y;
   const CPelBuf     refBuf = refPic.getRecoBuf(refPic.blocks[compID]);
@@ -17297,6 +17285,19 @@ void InterPrediction::xBDMVRFillBlkPredPelBuffer(const PredictionUnit& pu, const
     biMCForDMVR ? InterpolationFilter::Filter::DMVR
     : (useAltHpelIf ? InterpolationFilter::Filter::HALFPEL_ALT : InterpolationFilter::Filter::DEFAULT);
 
+  if (refPic.isRefScaled(pu.cs->sps, pu.cs->pps))
+  {
+    bool  wrapRef = false;
+    if (refPic.isWrapAroundEnabled(pu.cs->sps, pu.cs->pps))
+    {
+      Mv rcMv(_mv);
+      wrapRef = wrapClipMv(rcMv, pu.lumaPos(), pu.lumaSize(), pu.cs->sps, pu.cs->pps);
+    }
+    xPredInterBlkRPR(*scalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(compID, pu.cu->chromaFormat, pu.lumaPos(), dstBuf.Y()),
+        &refPic, mv, dstBuf.bufs[compID].buf, dstBuf.bufs[compID].stride,
+        true/*bi*/, wrapRef, pu.cu->slice->clpRng(compID), filterIdx, false);
+    return;
+  }
   if (yFrac == 0)
   {
     m_if.filterHor(compID, ref, refStride, dst, dstStride, bw, bh, xFrac, false/*rndRes=!bi*/, pu.cu->slice->clpRng(compID), filterIdx);
@@ -17592,36 +17593,10 @@ void InterPrediction::processBDMVRSubPU(PredictionUnit& pu, bool subPURefine)
       minCost = std::numeric_limits<Distortion>::max();
 
       // Pre-interpolation
-      if (refPic0.isRefScaled(pu.cs->sps, pu.cs->pps))
-      {
-        const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio(REF_PIC_LIST_0, pu.refIdx[REF_PIC_LIST_0]);
-        bool  wrapRef = false;
-        if (refPic0.isWrapAroundEnabled(pu.cs->sps, pu.cs->pps))
-        {
-          Mv rcMv = mvTopLeft[0];
-          wrapRef = wrapClipMv(rcMv, pu.lumaPos(), pu.lumaSize(), pu.cs->sps, pu.cs->pps);
-        }
-        xPredInterBlkRPR(scalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, subPu.lumaPos(), Size(iWidthExt, iHeightExt)),
-            &refPic0, mvTopLeft[0], predBufExt[0].bufs[COMPONENT_Y].buf, predBufExt[0].bufs[COMPONENT_Y].stride,
-            true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-      }
-      else
-      xBDMVRFillBlkPredPelBuffer(subPu, refPic0, mvTopLeft[0], predBufExt[0], pu.cs->slice->clpRng(COMPONENT_Y));
-      if (refPic1.isRefScaled(pu.cs->sps, pu.cs->pps))
-      {
-        const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio(REF_PIC_LIST_1, pu.refIdx[REF_PIC_LIST_1]);
-        bool  wrapRef = false;
-        if (refPic1.isWrapAroundEnabled(pu.cs->sps, pu.cs->pps))
-        {
-          Mv rcMv = mvTopLeft[1];
-          wrapRef = wrapClipMv(rcMv, pu.lumaPos(), pu.lumaSize(), pu.cs->sps, pu.cs->pps);
-        }
-        xPredInterBlkRPR(scalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, subPu.lumaPos(), Size(iWidthExt, iHeightExt)),
-            &refPic1, mvTopLeft[1], predBufExt[1].bufs[COMPONENT_Y].buf, predBufExt[1].bufs[COMPONENT_Y].stride,
-            true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-      }
-      else
-      xBDMVRFillBlkPredPelBuffer(subPu, refPic1, mvTopLeft[1], predBufExt[1], pu.cs->slice->clpRng(COMPONENT_Y));
+      const ScalingRatio scalingRatio0 = pu.cu->slice->getScalingRatio(REF_PIC_LIST_0, pu.refIdx[REF_PIC_LIST_0]);
+      const ScalingRatio scalingRatio1 = pu.cu->slice->getScalingRatio(REF_PIC_LIST_1, pu.refIdx[REF_PIC_LIST_1]);
+      xBDMVRFillBlkPredPelBuffer(subPu, refPic0, mvTopLeft[0], predBufExt[0], pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatio0);
+      xBDMVRFillBlkPredPelBuffer(subPu, refPic1, mvTopLeft[1], predBufExt[1], pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatio1);
 
       if (adaptRange)
       {
@@ -17841,17 +17816,13 @@ bool InterPrediction::processBDMVR(PredictionUnit& pu
     int scale0 = 256;
     int scale1 = 256;
 #endif
-    //if (pu.bmDir == 0)
-  if(true)
+    if (abs(poc1 - poc) > abs(poc0 - poc))
     {
-      if (abs(poc1 - poc) > abs(poc0 - poc))
-      {
-        scale0 = (abs(poc0 - poc) << 8 ) / abs(poc1 - poc);
-      }
-      else if (abs(poc1 - poc) < abs(poc0 - poc))
-      {
-        scale1 = (abs(poc1 - poc) << 8 ) / abs(poc0 - poc);
-      }
+      scale0 = (abs(poc0 - poc) << 8 ) / abs(poc1 - poc);
+    }
+    else if (abs(poc1 - poc) < abs(poc0 - poc))
+    {
+      scale1 = (abs(poc1 - poc) << 8 ) / abs(poc0 - poc);
     }
 #endif
 
@@ -18206,36 +18177,10 @@ bool InterPrediction::processBDMVR(PredictionUnit& pu
       minCost = std::numeric_limits<Distortion>::max();
 
       // Pre-interpolation
-      if (refPic0.isRefScaled(pu.cs->sps, pu.cs->pps))
-      {
-        const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio(REF_PIC_LIST_0, pu.refIdx[REF_PIC_LIST_0]);
-        bool  wrapRef = false;
-        if (refPic0.isWrapAroundEnabled(pu.cs->sps, pu.cs->pps))
-        {
-          Mv rcMv = mvTopLeft[0];
-          wrapRef = wrapClipMv(rcMv, pu.lumaPos(), pu.lumaSize(), pu.cs->sps, pu.cs->pps);
-        }
-        xPredInterBlkRPR(scalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, subPu.lumaPos(), Size(iWidthExt, iHeightExt)),
-            &refPic0, mvTopLeft[0], predBufExt[0].bufs[COMPONENT_Y].buf, predBufExt[0].bufs[COMPONENT_Y].stride,
-            true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-      }
-      else
-      xBDMVRFillBlkPredPelBuffer(subPu, refPic0, mvTopLeft[0], predBufExt[0], pu.cs->slice->clpRng(COMPONENT_Y));
-      if (refPic1.isRefScaled(pu.cs->sps, pu.cs->pps))
-      {
-        const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio(REF_PIC_LIST_1, pu.refIdx[REF_PIC_LIST_1]);
-        bool  wrapRef = false;
-        if (refPic1.isWrapAroundEnabled(pu.cs->sps, pu.cs->pps))
-        {
-          Mv rcMv = mvTopLeft[1];
-          wrapRef = wrapClipMv(rcMv, pu.lumaPos(), pu.lumaSize(), pu.cs->sps, pu.cs->pps);
-        }
-        xPredInterBlkRPR(scalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, subPu.lumaPos(), Size(iWidthExt, iHeightExt)),
-            &refPic1, mvTopLeft[1], predBufExt[1].bufs[COMPONENT_Y].buf, predBufExt[1].bufs[COMPONENT_Y].stride,
-            true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-      }
-      else
-      xBDMVRFillBlkPredPelBuffer(subPu, refPic1, mvTopLeft[1], predBufExt[1], pu.cs->slice->clpRng(COMPONENT_Y));
+      const ScalingRatio scalingRatio0 = pu.cu->slice->getScalingRatio(REF_PIC_LIST_0, pu.refIdx[REF_PIC_LIST_0]);
+      const ScalingRatio scalingRatio1 = pu.cu->slice->getScalingRatio(REF_PIC_LIST_1, pu.refIdx[REF_PIC_LIST_1]);
+      xBDMVRFillBlkPredPelBuffer(subPu, refPic0, mvTopLeft[0], predBufExt[0], pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatio0);
+      xBDMVRFillBlkPredPelBuffer(subPu, refPic1, mvTopLeft[1], predBufExt[1], pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatio1);
 
       if (adaptRange)
       {
@@ -18754,21 +18699,8 @@ void InterPrediction::xBDMVRPreInterpolation(const PredictionUnit& pu, const Mv(
       Mv mv = mvCenter[refList] - Mv((BDMVR_INTME_RANGE << MV_FRACTIONAL_BITS_INTERNAL), (BDMVR_INTME_RANGE << MV_FRACTIONAL_BITS_INTERNAL));
       PelUnitBuf predBuf = (PelUnitBuf(pu.chromaFormat, PelBuf(m_filteredBlock[3][refList][0], dstStride, iWidthExt, iHeightExt)));
 #endif
-      if (refPic.isRefScaled(pu.cs->sps, pu.cs->pps))
-      {
-        const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio((RefPicList)refList, pu.refIdx[refList]);
-        bool  wrapRef = false;
-        if (refPic.isWrapAroundEnabled(pu.cs->sps, pu.cs->pps))
-        {
-          Mv rcMv = mv;
-          wrapRef = wrapClipMv(rcMv, pu.lumaPos(), pu.lumaSize(), pu.cs->sps, pu.cs->pps);
-        }
-        xPredInterBlkRPR(scalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, pu.lumaPos(), Size(iWidthExt, iHeightExt)),
-            &refPic, mv, predBuf.bufs[COMPONENT_Y].buf, predBuf.bufs[COMPONENT_Y].stride,
-            true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-      }
-      else
-      xBDMVRFillBlkPredPelBuffer(pu, refPic, mv, predBuf, pu.cs->slice->clpRng(COMPONENT_Y));
+      const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio((RefPicList)refList, pu.refIdx[refList]);
+      xBDMVRFillBlkPredPelBuffer(pu, refPic, mv, predBuf, pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatio);
     }
   }
 
@@ -18798,21 +18730,8 @@ void InterPrediction::xBDMVRPreInterpolation(const PredictionUnit& pu, const Mv(
 
         Mv mv = mvCenter[refList] + cPhaseOffset[phaseIdx];
         PelUnitBuf predBuf = PelUnitBuf(pu.chromaFormat, PelBuf(m_filteredBlock[phaseIdx][refList][0], iRefStride, iWidthExt, iHeightExt));
-        if (refPic.isRefScaled(pu.cs->sps, pu.cs->pps))
-        {
-          const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio((RefPicList)refList, pu.refIdx[refList]);
-          bool  wrapRef = false;
-          if (refPic.isWrapAroundEnabled(pu.cs->sps, pu.cs->pps))
-          {
-            Mv rcMv = mv;
-            wrapRef = wrapClipMv(rcMv, pu.lumaPos(), pu.lumaSize(), pu.cs->sps, pu.cs->pps);
-          }
-          xPredInterBlkRPR(scalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, pu.lumaPos(), Size(iWidthExt, iHeightExt)),
-              &refPic, mv, predBuf.bufs[COMPONENT_Y].buf, predBuf.bufs[COMPONENT_Y].stride,
-              true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-        }
-        else
-        xBDMVRFillBlkPredPelBuffer(pu, refPic, mv, predBuf, pu.cs->slice->clpRng(COMPONENT_Y));
+        const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio((RefPicList)refList, pu.refIdx[refList]);
+        xBDMVRFillBlkPredPelBuffer(pu, refPic, mv, predBuf, pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatio);
       }
     }
   }
@@ -19210,21 +19129,9 @@ Distortion InterPrediction::xBDMVRGetMatchingError(const PredictionUnit& pu, con
     }
 #endif
     const Picture& refPic = *pu.cu->slice->getRefPic((RefPicList)refList, pu.refIdx[refList])->unscaledPic;
-    if (refPic.isRefScaled(pu.cs->sps, pu.cs->pps))
-    {
-      const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio((RefPicList)refList, pu.refIdx[refList]);
-      bool  wrapRef = false;
-      if (refPic.isWrapAroundEnabled(pu.cs->sps, pu.cs->pps))
-      {
-        Mv rcMv = mv[refList];
-        wrapRef = wrapClipMv(rcMv, pu.lumaPos(), pu.lumaSize(), pu.cs->sps, pu.cs->pps);
-      }
-      xPredInterBlkRPR(scalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, pu.lumaPos(), pu.lumaSize()),
-          &refPic, mv[refList], predBuf[refList].bufs[COMPONENT_Y].buf, predBuf[refList].bufs[COMPONENT_Y].stride,
-          true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-    }
-    else
-    xBDMVRFillBlkPredPelBuffer(pu, refPic, mv[refList], predBuf[refList], pu.cs->slice->clpRng(COMPONENT_Y));
+    const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio((RefPicList)refList, pu.refIdx[refList]);
+
+    xBDMVRFillBlkPredPelBuffer(pu, refPic, mv[refList], predBuf[refList], pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatio);
   }
 
   // Compute distortion between L0'a and L1's prediction blocks
@@ -19698,22 +19605,8 @@ void InterPrediction::getAmvpMergeModeMergeList(PredictionUnit& pu, MvField* mvF
           const SizeType stride = BDMVR_BUF_STRIDE;
           PelUnitBuf predBufAmvp = PelUnitBuf(pu.chromaFormat, PelBuf(pelBufferAmvp, stride, pu.lwidth(), pu.lheight()));
           const Picture& refPicAmvp = *pu.cu->slice->getRefPic((RefPicList)refListAmvp, pu.refIdx[refListAmvp])->unscaledPic;
-          if (refPicAmvp.isRefScaled(pu.cs->sps, pu.cs->pps))
-          {
-            const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio((RefPicList)refListAmvp, pu.refIdx[refListAmvp]);
-            bool  wrapRef = false;
-            if (refPicAmvp.isWrapAroundEnabled(pu.cs->sps, pu.cs->pps))
-            {
-              Mv rcMv = pu.mv[refListAmvp];
-              wrapRef = wrapClipMv(rcMv, pu.lumaPos(), pu.lumaSize(), pu.cs->sps, pu.cs->pps);
-            }
-            // make this always shift to 10 bits to match DMVR filter output
-            xPredInterBlkRPR(scalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, pu.lumaPos(), pu.lumaSize()),
-                &refPicAmvp, pu.mv[refListAmvp], predBufAmvp.bufs[COMPONENT_Y].buf, predBufAmvp.bufs[COMPONENT_Y].stride,
-                true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-          }
-          else
-          xBDMVRFillBlkPredPelBuffer(pu, refPicAmvp, pu.mv[refListAmvp], predBufAmvp, pu.cs->slice->clpRng(COMPONENT_Y));
+          const ScalingRatio scalingRatio = pu.cu->slice->getScalingRatio(refListAmvp, pu.refIdx[refListAmvp]);
+          xBDMVRFillBlkPredPelBuffer(pu, refPicAmvp, pu.mv[refListAmvp], predBufAmvp, pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatio);
           Mv mvAmBdmvr[2];
           for (int mergeIdx = 0; mergeIdx < bmMergeCtx.numValidMergeCand; mergeIdx++)
           {
@@ -22478,8 +22371,10 @@ void InterPrediction::refineTmvpSearchForRefinedMv(bool refineTmvpIsSbTmvp, cons
   PelUnitBuf     predBuf[2]   = { PelUnitBuf(pu.chromaFormat, PelBuf(pelBuffer[REF_PIC_LIST_0], refineTmvpBufStride, puWidth, puHeight)),
                                   PelUnitBuf(pu.chromaFormat, PelBuf(pelBuffer[REF_PIC_LIST_1], refineTmvpBufStride, puWidth, puHeight)) };
   const Picture&   srcRefPic  = *pu.cu->slice->getRefPic((RefPicList)srcRefList, srcRefIdx)->unscaledPic;
-  xBDMVRFillBlkPredPelBuffer( pu, srcRefPic, Mv(), predBuf[0], pu.cs->slice->clpRng(COMPONENT_Y) );
+  const ScalingRatio scalingRatioSrc = pu.cu->slice->getScalingRatio((RefPicList)srcRefList, srcRefIdx);
+  xBDMVRFillBlkPredPelBuffer( pu, srcRefPic, Mv(), predBuf[0], pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatioSrc );
   const Picture&   dstRefPic  = *pu.cu->slice->getRefPic((RefPicList)dstRefList, dstRefIdx)->unscaledPic;
+  const ScalingRatio scalingRatioDst = pu.cu->slice->getScalingRatio((RefPicList)dstRefList, dstRefIdx);
   // Compute distortion between L0'a and L1's prediction blocks
   int useMR = false, useHadmard = true;
   DistParam cDistParam;
@@ -22488,21 +22383,7 @@ void InterPrediction::refineTmvpSearchForRefinedMv(bool refineTmvpIsSbTmvp, cons
   m_pcRdCost->setDistParam(cDistParam, predBuf[0].Y(), predBuf[1].Y(), pu.cu->slice->clpRng(COMPONENT_Y).bd, COMPONENT_Y, useHadmard);
   Mv extDstMv = Mv(horMin, verMin);
   PelUnitBuf predExtBufDst = PelUnitBuf(pu.chromaFormat, PelBuf(pelBuffer[REF_PIC_LIST_1], refineTmvpBufStride, refineTmvpHorRangeIntPel, refineTmvpVerRangeIntPel));
-  const ScalingRatio dstRefScalingRatio = pu.cu->slice->getScalingRatio((RefPicList)dstRefList, dstRefIdx);
-  bool  wrapRef = false;
-  if (dstRefPic.isWrapAroundEnabled(pu.cs->sps, pu.cs->pps))
-  {
-    Mv rcMv = extDstMv;
-    wrapRef = wrapClipMv(rcMv, pu.lumaPos(), pu.lumaSize(), pu.cs->sps, pu.cs->pps);
-  }
-  if (dstRefPic.isRefScaled(pu.cs->sps, pu.cs->pps))
-  {
-    xPredInterBlkRPR(dstRefScalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, pu.lumaPos(), Size(refineTmvpHorRangeIntPel, refineTmvpVerRangeIntPel)),
-        &dstRefPic, extDstMv, predExtBufDst.bufs[COMPONENT_Y].buf, predExtBufDst.bufs[COMPONENT_Y].stride,
-        true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-  }
-  else
-  xBDMVRFillBlkPredPelBuffer( pu, dstRefPic, extDstMv, predExtBufDst, pu.cs->slice->clpRng(COMPONENT_Y) );
+  xBDMVRFillBlkPredPelBuffer( pu, dstRefPic, extDstMv, predExtBufDst, pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatioDst);
   cDistParam.cur.buf = pelBuffer[1] + ((scaledColMv.hor - horMin) >> 4) + ((scaledColMv.ver - verMin) >> 4) * refineTmvpBufStride;
   Distortion refineTmvpBestDist = cDistParam.distFunc(cDistParam) >> 1;
   refineTmvpBestDist -= (refineTmvpBestDist >> 3);
@@ -22602,14 +22483,7 @@ void InterPrediction::refineTmvpSearchForRefinedMv(bool refineTmvpIsSbTmvp, cons
       iWidthExt       += iWidthOffset; // This ensures that iWidthExt is a factor-of-n number, assuming BDMVR_SIMD_IF_FACTOR is equal to n
       PelUnitBuf hPelPredBuf = PelUnitBuf(pu.chromaFormat, PelBuf(m_filteredBlock[phaseIdx][REF_PIC_LIST_1][0], refineTmvpBufStride, iWidthExt, iHeightExt));
       Mv mv = refineTmvpCurBestScaledMv + hPelPhaseOffset[phaseIdx];
-      if (dstRefPic.isRefScaled(pu.cs->sps, pu.cs->pps))
-      {
-        xPredInterBlkRPR(dstRefScalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, pu.lumaPos(), Size(iWidthExt, iHeightExt)),
-            &dstRefPic, mv, hPelPredBuf.bufs[COMPONENT_Y].buf, hPelPredBuf.bufs[COMPONENT_Y].stride,
-            true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-      }
-      else
-      xBDMVRFillBlkPredPelBuffer( pu, dstRefPic, mv, hPelPredBuf, pu.cs->slice->clpRng(COMPONENT_Y) );
+      xBDMVRFillBlkPredPelBuffer( pu, dstRefPic, mv, hPelPredBuf, pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatioDst);
     }
     for (int refineTmvpCount = 0; refineTmvpCount < 8; refineTmvpCount++)
     {
@@ -22644,7 +22518,7 @@ void InterPrediction::refineTmvpSearchForRefinedMv(bool refineTmvpIsSbTmvp, cons
           iWidthExt       += iWidthOffset; // This ensures that iWidthExt is a factor-of-n number, assuming BDMVR_SIMD_IF_FACTOR is equal to n
           PelUnitBuf hPelPredBuf = PelUnitBuf(pu.chromaFormat, PelBuf(m_filteredBlock[phaseIdx][REF_PIC_LIST_1][0], refineTmvpBufStride, iWidthExt, iHeightExt));
           Mv mv = dstMv + hPelPhaseOffset[phaseIdx];
-          xBDMVRFillBlkPredPelBuffer( pu, dstRefPic, mv, hPelPredBuf, pu.cs->slice->clpRng(COMPONENT_Y) );
+          xBDMVRFillBlkPredPelBuffer( pu, dstRefPic, mv, hPelPredBuf, pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatioDst );
         }
         cDistParam.cur.buf = m_filteredBlock[refineTmvpSquareSearchHpelPhase[3]][REF_PIC_LIST_1][0] + refineTmvpSquareSearchBufferOffset[3];
         sadbuffer[1] = (uint64_t)(cDistParam.distFunc(cDistParam) >> 1); // left
@@ -22679,14 +22553,7 @@ void InterPrediction::refineTmvpSearchForRefinedMv(bool refineTmvpIsSbTmvp, cons
       {
         continue;
       }
-      if (dstRefPic.isRefScaled(pu.cs->sps, pu.cs->pps))
-      {
-        xPredInterBlkRPR(dstRefScalingRatio, *(pu.cs->sps), *(pu.cs->pps), CompArea(COMPONENT_Y, pu.cu->chromaFormat, pu.lumaPos(), pu.lumaSize()),
-            &dstRefPic, refineTmvpTmpCand, predBuf[1].bufs[COMPONENT_Y].buf, predBuf[1].bufs[COMPONENT_Y].stride,
-            true/*bi*/, wrapRef, pu.cu->slice->clpRng(COMPONENT_Y), InterpolationFilter::Filter::DMVR, false);
-      }
-      else
-      xBDMVRFillBlkPredPelBuffer( pu, dstRefPic, refineTmvpTmpCand, predBuf[1], pu.cs->slice->clpRng(COMPONENT_Y) );
+      xBDMVRFillBlkPredPelBuffer( pu, dstRefPic, refineTmvpTmpCand, predBuf[1], pu.cs->slice->clpRng(COMPONENT_Y), &scalingRatioDst );
       refineTmvpTempDist += (cDistParam.distFunc(cDistParam) >> 1);
       if (refineTmvpTempDist < refineTmvpBestDist)
       {

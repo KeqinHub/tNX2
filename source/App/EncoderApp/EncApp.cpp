@@ -1882,8 +1882,9 @@ void EncApp::xInitLibCfg( int layerIdx )
   m_cEncLib.setMaxNumTUs                                         ( m_maxNumTUs );
 #endif
 #if JVET_AJ0249_NEURAL_NETWORK_BASED
-  m_cEncLib.setNnipMode(m_intraNN);
+  m_cEncLib.setNnipMode                                          ( m_intraNN );
 #endif
+  m_cEncLib.setReplacePSNR                                       ( m_replacePSNR );
 #if JVET_O0756_CALCULATE_HDRMETRICS
   for (int i=0; i<hdrtoolslib::NB_REF_WHITE; i++)
   {
@@ -1924,6 +1925,9 @@ void EncApp::xInitLibCfg( int layerIdx )
 
   m_cEncLib.setGopBasedTemporalFilterEnabled(m_gopBasedTemporalFilterEnabled);
   m_cEncLib.setBIM                                               ( m_bimEnabled );
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  m_cEncLib.setBIMUnitSize                                        ( m_bimUnitSize );
+#endif
   m_cEncLib.setNumRefLayers                                       ( m_numRefLayers );
 
   m_cEncLib.setVPSParameters(m_cfgVPSParameters);
@@ -2101,7 +2105,11 @@ void EncApp::createLib( const int layerIdx )
   }
   if ( m_bimEnabled )
   {
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+    std::map<int, double*> adaptQPmap;
+#else
     std::map<int, int*> adaptQPmap;
+#endif
     m_cEncLib.setAdaptQPmap(adaptQPmap);
   }
 
@@ -2141,7 +2149,17 @@ void EncApp::createLib( const int layerIdx )
                           m_inputColourSpaceConvert, m_iQP, m_gopBasedTemporalFilterStrengths,
                           m_gopBasedTemporalFilterPastRefs, m_gopBasedTemporalFilterFutureRefs, m_firstValidFrame,
                           m_lastValidFrame, m_gopBasedTemporalFilterEnabled, m_cEncLib.getAdaptQPmap(),
-                          m_cEncLib.getBIM(), m_ctuSize);
+                          m_cEncLib.getBIM(), m_ctuSize
+#if MCTF_IMPROVEMENTS || BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+                          , m_gopBasedTemporalFilterUnitSize
+#endif
+#if MCTF_IMPROVEMENTS
+                          , &m_cEncLib.m_if
+#endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+                          , m_bimUnitSize
+#endif
+                          );
   }
   if ( m_fgcSEIAnalysisEnabled && m_fgcSEIExternalDenoised.empty() )
   {
@@ -2151,7 +2169,17 @@ void EncApp::createLib( const int layerIdx )
                                m_horCollocatedChromaFlag, m_verCollocatedChromaFlag,
                                m_inputColourSpaceConvert, m_iQP, m_fgcSEITemporalFilterStrengths,
                                m_fgcSEITemporalFilterPastRefs, m_fgcSEITemporalFilterFutureRefs, m_firstValidFrame,
-                               m_lastValidFrame, true, m_cEncLib.getAdaptQPmap(), m_cEncLib.getBIM(), m_ctuSize);
+                               m_lastValidFrame, true, m_cEncLib.getAdaptQPmap(), m_cEncLib.getBIM(), m_ctuSize
+#if MCTF_IMPROVEMENTS || BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+                             , m_gopBasedTemporalFilterUnitSize
+#endif
+#if MCTF_IMPROVEMENTS
+                             , &m_cEncLib.m_if
+#endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+                             , m_ctuSize
+#endif
+                               );
   }
 }
 
@@ -2203,7 +2231,11 @@ void EncApp::destroyLib()
     auto map = m_cEncLib.getAdaptQPmap();
     for (auto it = map->begin(); it != map->end(); ++it)
     {
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+      auto* p = it->second;
+#else
       int *p = it->second;
+#endif
       delete p;
     }
   }

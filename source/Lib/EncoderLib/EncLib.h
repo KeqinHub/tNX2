@@ -159,7 +159,13 @@ private:
   EncTemporalFilter         m_temporalFilterForFG;
   SEINeuralNetworkPostFiltering m_nnPostFiltering;
   EncType                   m_encType;
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  std::map<int, double*>    m_adaptQPmap;
+#endif
 public:
+#if MCTF_IMPROVEMENTS
+  InterpolationFilter       m_if;
+#endif
   SPS*                      getSPS( int spsId ) { return m_spsMap.getPS( spsId ); };
   APS**                     getApss() { return m_apss; }
 #if JVET_AK0065_TALF

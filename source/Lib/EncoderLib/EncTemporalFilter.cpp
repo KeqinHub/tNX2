@@ -49,6 +49,7 @@ const double EncTemporalFilter::m_sigmaMultiplier =  9.0;
 const double EncTemporalFilter::m_sigmaZeroPoint  = 10.0;
 const int EncTemporalFilter::m_motionVectorFactor = 16;
 const int EncTemporalFilter::m_padding = 128;
+#if !MCTF_IMPROVEMENTS
 // clang-format off
 const int16_t EncTemporalFilter::m_interpolationFilter[ 16 ][ NTAPS ] =
 {
@@ -70,6 +71,7 @@ const int16_t EncTemporalFilter::m_interpolationFilter[ 16 ][ NTAPS ] =
   {   0,  -2,   4,  64,  -3,   1 }   // 15-->-->
 };
 // clang-format on
+#endif
 
 const double EncTemporalFilter::m_refStrengths[2][4] = {
   // abs(POC offset)
@@ -100,8 +102,25 @@ void EncTemporalFilter::init(const int frameSkip, const BitDepths &inputBitDepth
                              const InputColourSpaceConversion colorSpaceConv, const int qp,
                              const std::map<int, double> &temporalFilterStrengths, const int pastRefs,
                              const int futureRefs, const int firstValidFrame, const int lastValidFrame,
-                             const bool mctfEnabled, std::map<int, int *> *adaptQPmap, const bool bimEnabled,
-                             const int ctuSize)
+                             const bool mctfEnabled, 
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+                             std::map<int, double*>* adaptQPmap,
+#else
+                             std::map<int, int *> *adaptQPmap, 
+#endif
+
+                             const bool bimEnabled,
+                             const int ctuSize
+#if MCTF_IMPROVEMENTS || BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+                           , const int unitSize
+#endif
+#if MCTF_IMPROVEMENTS
+                           , InterpolationFilter* pcInterpolationFilter
+#endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+                           , const int bimSize
+#endif
+                             )
 {
   m_frameSkip = frameSkip;
   m_inputBitDepth       = inputBitDepth;
@@ -131,10 +150,20 @@ void EncTemporalFilter::init(const int frameSkip, const BitDepths &inputBitDepth
   m_firstValidFrame = firstValidFrame;
   m_lastValidFrame  = lastValidFrame;
   m_mctfEnabled = mctfEnabled;
+#if MCTF_IMPROVEMENTS || BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  m_unitSize    = unitSize;
+#endif
   m_bimEnabled = bimEnabled;
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  m_numBimBlocks = ((width + bimSize - 1) / bimSize) * ((height + bimSize - 1) / bimSize);
+  m_bimSize      = bimSize;
+#endif
   m_numCtu = ((width + ctuSize - 1) / ctuSize) * ((height + ctuSize - 1) / ctuSize);
   m_ctuSize = ctuSize;
   m_ctuAdaptedQP = adaptQPmap;
+#if MCTF_IMPROVEMENTS
+  m_if = pcInterpolationFilter;
+#endif
 }
 
 // ====================================================================================================================
@@ -259,7 +288,13 @@ bool EncTemporalFilter::filter(PelStorage *orgPic, int receivedPoc)
 #else
       srcPic.picBuffer.extendBorderPel(m_padding, m_padding);
 #endif
+#if MCTF_IMPROVEMENTS || BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+      const int wInBlks = (m_area.width  + m_unitSize - 1) / m_unitSize;
+      const int hInBlks = (m_area.height + m_unitSize - 1) / m_unitSize;
+      srcPic.mvs.allocate(wInBlks, hInBlks);
+#else
       srcPic.mvs.allocate(m_sourceWidth / 4, m_sourceHeight / 4);
+#endif
 
       motionEstimation(srcPic.mvs, origPadded, srcPic.picBuffer, origSubsampled2, origSubsampled4);
       srcPic.origOffset = poc - currentFilePoc;
@@ -286,6 +321,96 @@ bool EncTemporalFilter::filter(PelStorage *orgPic, int receivedPoc)
         overallStrength = strength;
       }
     }
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+    if (m_bimEnabled && (numRefs > 0))
+    {
+      const int bimFirstFrame = std::max(currentFilePoc - 2, firstFrame);
+      const int bimLastFrame = std::min(currentFilePoc + 2, lastFrame);
+
+      int bimDeriveSize = m_bimSize;
+      int numBimDeriveBlocks = m_numBimBlocks;
+      int ratioDerivedAndFinal = 1;
+      if (m_futureRefs == 0 && (m_bimSize != 128))
+      {
+        bimDeriveSize = 128;
+        numBimDeriveBlocks =
+          ((m_area.width + bimDeriveSize - 1) / bimDeriveSize) * ((m_area.height + bimDeriveSize - 1) / bimDeriveSize);
+        ratioDerivedAndFinal = bimDeriveSize / m_bimSize;
+      }
+      std::vector<double> sumError(numBimDeriveBlocks * 2, 0);
+      std::vector<double> blkCount(numBimDeriveBlocks * 2, 0);
+
+      int frameIndex = bimFirstFrame - firstFrame;
+
+      int distFactor[2] = { 3, 3 };
+
+      double* qpMap = new double[numBimDeriveBlocks];
+      for (int poc = bimFirstFrame; poc <= bimLastFrame; poc++)
+      {
+        if ((poc < 0) || (poc == currentFilePoc) || (frameIndex >= numRefs))
+        {
+          continue; // frame not available or frame that is being filtered
+        }
+        int dist = abs(poc - currentFilePoc) - 1;
+        distFactor[dist]--;
+        TemporalFilterSourcePicInfo& srcPic = srcFrameInfo.at(frameIndex);
+        for (int y = 0; y < srcPic.mvs.h(); y++) // going over in block steps
+        {
+          for (int x = 0; x < srcPic.mvs.w(); x++)
+          {
+            int blocksPerRow = (srcPic.mvs.w() + (bimDeriveSize / m_unitSize - 1)) / (bimDeriveSize / m_unitSize);
+            int bimX = x / (bimDeriveSize / m_unitSize);
+            int bimY = y / (bimDeriveSize / m_unitSize);
+            int bimId = bimY * blocksPerRow + bimX;
+            sumError[dist * numBimDeriveBlocks + bimId] += srcPic.mvs.get(x, y).error;
+            blkCount[dist * numBimDeriveBlocks + bimId] += srcPic.mvs.get(x, y).overlap;
+          }
+        }
+        frameIndex++;
+      }
+      double       weight = (receivedPoc % 16) ? 0.6 : 1;
+      const double center = 45.0;
+      for (int i = 0; i < numBimDeriveBlocks; i++)
+      {
+        int avgErrD1 = (int)((sumError[i] / blkCount[i]) * distFactor[0]);
+        int avgErrD2 = (int)((sumError[i + numBimDeriveBlocks] / blkCount[i + numBimDeriveBlocks]) * distFactor[1]);
+        int weightedErr = std::max(avgErrD1, avgErrD2) + abs(avgErrD2 - avgErrD1) * 3;
+        weightedErr = (int)(weightedErr * weight + (1 - weight) * center);
+        double a = -3.0;
+        double b = 2.0 / 3.0 / 10.0;
+        qpMap[i] = a + b * (double)weightedErr;
+        if (qpMap[i] < -2.0)
+        {
+          qpMap[i] = -2.0;
+        }
+        if (qpMap[i] > 2.0)
+        {
+          qpMap[i] = 2.0;
+        }
+      }
+      if (m_futureRefs == 0 && (m_bimSize != 128))
+      {
+        double* qpMapFinal = new double[m_numBimBlocks];
+        // now put the derived BIM values to the desired output block size
+        for (int i = 0; i < m_numBimBlocks; i++)
+        {
+          int blocksPerRow = (m_area.width + m_bimSize - 1) / (m_bimSize);
+          int bimFinalY = i / blocksPerRow;
+          int bimFinalX = i - (i / blocksPerRow) * blocksPerRow;
+          int bimDerivedY = bimFinalY / ratioDerivedAndFinal;
+          int bimDerivedX = bimFinalX / ratioDerivedAndFinal;
+          int bimDerivedId = bimDerivedY * ((m_area.width + bimDeriveSize - 1) / bimDeriveSize) + bimDerivedX;
+          qpMapFinal[i] = qpMap[bimDerivedId];
+          m_ctuAdaptedQP->insert({ receivedPoc, qpMapFinal });
+        }
+        delete[] qpMap;
+      }
+      else
+      {
+        m_ctuAdaptedQP->insert({ receivedPoc, qpMap });
+      }
+    }
+#else
     if ( m_bimEnabled && ( numRefs > 0 ) )
     {
       const int bimFirstFrame = std::max(currentFilePoc - 2, firstFrame);
@@ -353,6 +478,7 @@ bool EncTemporalFilter::filter(PelStorage *orgPic, int receivedPoc)
       m_ctuAdaptedQP->insert({ receivedPoc, qpMap });
     }
 
+#endif
     if ( m_mctfEnabled && ( numRefs > 0 ) )
     {
       bilateralFilter(origPadded, srcFrameInfo, newOrgPic, overallStrength);
@@ -402,6 +528,124 @@ void EncTemporalFilter::subsampleLuma(const PelStorage &input, PelStorage &outpu
 #endif
 }
 
+#if MCTF_IMPROVEMENTS
+int64_t EncTemporalFilter::motionErrorLuma(const PelStorage& orig, const PelStorage& buffer, const int x, const int y, int dx, int dy, const int bs, const int64_t besterror) const
+{
+  const Pel* origOrigin = orig.Y().buf;
+  const ptrdiff_t origStride = orig.Y().stride;
+  const Pel* buffOrigin = buffer.Y().buf;
+  const ptrdiff_t buffStride = buffer.Y().stride;
+
+  int error = 0;
+
+  const int bw = std::min<int>(bs, orig.Y().width - x);
+  const int bh = std::min<int>(bs, orig.Y().height - y);
+
+  CHECK(bw <= 1, "Blocksize has to be larger than 1!");
+  CHECK(bh <= 1, "Blocksize has to be larger than 1!");
+
+  if (((dx | dy) & 0xF) == 0)
+  {
+    dx /= m_motionVectorFactor;
+    dy /= m_motionVectorFactor;
+    for (int y1 = 0; y1 < bh; y1++)
+    {
+      const Pel* origRowStart = origOrigin + (y + y1) * origStride + x;
+      const Pel* bufferRowStart = buffOrigin + (y + y1 + dy) * buffStride + (x + dx);
+      for (int x1 = 0; x1 < bw; x1 += 2)
+      {
+        int diff = origRowStart[x1] - bufferRowStart[x1];
+        error += diff * diff;
+        diff = origRowStart[x1 + 1] - bufferRowStart[x1 + 1];
+        error += diff * diff;
+      }
+      if (error > besterror)
+      {
+        return error;
+      }
+    }
+  }
+  else
+  {
+    Pel             tempArray[32 * 32];
+    const ptrdiff_t tempArrayStride = 32;
+
+    ClpRng clpRng;
+    clpRng.min = 0;
+    clpRng.max = (1 << m_internalBitDepth[ChannelType::LUMA]) - 1;
+    clpRng.bd = m_internalBitDepth[ChannelType::LUMA];
+    clpRng.n = 0;
+
+    const int xFrac = dx & 0xF;
+    const int yFrac = dy & 0xF;
+    const int xInt = dx >> 4;
+    const int yInt = dy >> 4;
+
+    const auto filterIdx = InterpolationFilter::Filter::DEFAULT_12TAP;
+
+    if (yFrac == 0)
+    {
+      m_if->filterHor(COMPONENT_Y, buffOrigin + (y + yInt) * buffStride + (x + xInt), buffStride, tempArray, tempArrayStride,
+        bw, bh, xFrac, true, clpRng, filterIdx);
+    }
+    else if (xFrac == 0)
+    {
+      m_if->filterVer(COMPONENT_Y, buffOrigin + (y + yInt) * buffStride + (x + xInt), buffStride, tempArray, tempArrayStride,
+        bw, bh, yFrac, true, true, clpRng, filterIdx);
+    }
+    else
+    {
+      const int filterSize = NTAPS_LUMA_12TAP;
+      const int margin = (filterSize >> 1) - 1;
+      Pel       tempArray2[(32 + filterSize - 1) * 32];
+
+      m_if->filterHor(COMPONENT_Y, buffOrigin + (y + yInt - margin) * buffStride + (x + xInt), buffStride, tempArray2,
+        tempArrayStride, bw, bh + filterSize - 1, xFrac, false, clpRng, filterIdx);
+      m_if->filterVer(COMPONENT_Y, tempArray2 + margin * tempArrayStride, tempArrayStride, tempArray, tempArrayStride, bw,
+        bh, yFrac, false, true, clpRng, filterIdx);
+    }
+
+    if ((bw & 3) == 0)
+    {
+      for (int y1 = 0; y1 < bh; y1++)
+      {
+        const Pel* origRow = origOrigin + (y + y1) * origStride;
+        for (int x1 = 0; x1 < bw; x1 += 4)
+        {
+          const Pel d1 = tempArray[y1 * tempArrayStride + x1] - origRow[x + x1];
+          const Pel d2 = tempArray[y1 * tempArrayStride + x1 + 1] - origRow[x + x1 + 1];
+          const Pel d3 = tempArray[y1 * tempArrayStride + x1 + 2] - origRow[x + x1 + 2];
+          const Pel d4 = tempArray[y1 * tempArrayStride + x1 + 3] - origRow[x + x1 + 3];
+
+          error += d1 * (int)d1 + d2 * (int)d2 + d3 * (int)d3 + d4 * (int)d4;
+        }
+        if (error > besterror)
+        {
+          return error;
+        }
+      }
+    }
+    else
+    {
+      for (int y1 = 0; y1 < bh; y1++)
+      {
+        const Pel* origRow = origOrigin + (y + y1) * origStride;
+        for (int x1 = 0; x1 < bw; x1++)
+        {
+          const Pel d1 = tempArray[y1 * tempArrayStride + x1] - origRow[x + x1];
+
+          error += d1 * (int)d1;
+        }
+        if (error > besterror)
+        {
+          return error;
+        }
+      }
+    }
+  }
+  return error;
+}
+#else
 int64_t EncTemporalFilter::motionErrorLuma(const PelStorage& orig, const PelStorage& buffer, const int x, const int y,
                                            int dx, int dy, const int bs, const int64_t besterror) const
 {
@@ -528,6 +772,7 @@ int64_t EncTemporalFilter::motionErrorLuma(const PelStorage& orig, const PelStor
 
   return error;
 }
+#endif
 
 void EncTemporalFilter::motionEstimationLuma(Array2D<MotionVector> &mvs, const PelStorage &orig, const PelStorage &buffer, const int blockSize,
   const Array2D<MotionVector> *previous, const int factor, const bool doubleRes) const
@@ -665,6 +910,9 @@ void EncTemporalFilter::motionEstimationLuma(Array2D<MotionVector> &mvs, const P
       }
       best.error = (int64_t) (20 * ((best.error + offset) / (variance + offset)))
                    + (int64_t) (best.error / (blockSize * blockSize) / scale);
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+      best.overlap = ((double)blockSize * blockSize) / (m_unitSize * m_unitSize);
+#endif
       mvs.get(blockX / stepSize, blockY / stepSize) = best;
     }
   }
@@ -674,9 +922,15 @@ void EncTemporalFilter::motionEstimation(Array2D<MotionVector> &mv, const PelSto
 {
   const int width  = m_sourceWidth;
   const int height = m_sourceHeight;
+#if MCTF_IMPROVEMENTS
+  Array2D<MotionVector> mv_0(width / (m_unitSize / 8) + 1, height / (m_unitSize / 8) + 1);
+  Array2D<MotionVector> mv_1(width / (m_unitSize / 4) + 1, height / (m_unitSize / 4) + 1);
+  Array2D<MotionVector> mv_2(width / (m_unitSize / 2) + 1, height / (m_unitSize / 2) + 1);
+#else
   Array2D<MotionVector> mv_0(width / 16, height / 16);
   Array2D<MotionVector> mv_1(width / 16, height / 16);
   Array2D<MotionVector> mv_2(width / 16, height / 16);
+#endif
 
   PelStorage bufferSub2;
   PelStorage bufferSub4;
@@ -684,13 +938,112 @@ void EncTemporalFilter::motionEstimation(Array2D<MotionVector> &mv, const PelSto
   subsampleLuma(buffer, bufferSub2);
   subsampleLuma(bufferSub2, bufferSub4);
 
+#if MCTF_IMPROVEMENTS
+  motionEstimationLuma(mv_0, origSubsampled4, bufferSub4, 2 * m_unitSize);
+  motionEstimationLuma(mv_1, origSubsampled2, bufferSub2, 2 * m_unitSize, &mv_0, 2);
+  motionEstimationLuma(mv_2, orgPic, buffer, 2 * m_unitSize, &mv_1, 2);
+
+  motionEstimationLuma(mv, orgPic, buffer, m_unitSize, &mv_2, 1, true);
+#else
   motionEstimationLuma(mv_0, origSubsampled4, bufferSub4, 16);
   motionEstimationLuma(mv_1, origSubsampled2, bufferSub2, 16, &mv_0, 2);
   motionEstimationLuma(mv_2, orgPic, buffer, 16, &mv_1, 2);
 
   motionEstimationLuma(mv, orgPic, buffer, 8, &mv_2, 1, true);
+#endif
 }
 
+#if MCTF_IMPROVEMENTS
+void EncTemporalFilter::applyMotion(const Array2D<MotionVector>& mvs, const PelStorage& input, PelStorage& output) const
+{
+  static const int lumaBlockSize = m_unitSize;
+
+  for (int c = 0; c < getNumberValidComponents(m_chromaFormatIdc); c++)
+  {
+    const auto compID = ComponentID(c);
+    const int  csx = getComponentScaleX(compID, m_chromaFormatIdc);
+    const int  csy = getComponentScaleY(compID, m_chromaFormatIdc);
+    const int  blockSizeX = lumaBlockSize >> csx;
+    const int  blockSizeY = lumaBlockSize >> csy;
+    const int  height = input.bufs[c].height;
+    const int  width = input.bufs[c].width;
+
+    const Pel* srcImage = input.bufs[c].buf;
+    const ptrdiff_t srcStride = input.bufs[c].stride;
+
+    Pel* dstImage = output.bufs[c].buf;
+    ptrdiff_t dstStride = output.bufs[c].stride;
+
+    for (int y = 0, blockNumY = 0; y < height; y += blockSizeY, blockNumY++)
+    {
+      const int bh = std::min(blockSizeY, height - y);
+
+      for (int x = 0, blockNumX = 0; x < width; x += blockSizeX, blockNumX++)
+      {
+        const int           bw = std::min(blockSizeX, width - x);
+        const MotionVector& mv = mvs.get(blockNumX, blockNumY);
+        const int           xInt = mv.x >> (4 + csx);
+        const int           yInt = mv.y >> (4 + csy);
+
+        ClpRng clpRng;
+        clpRng.min = 0;
+        clpRng.max = (1 << m_internalBitDepth[toChannelType(compID)]) - 1;
+        clpRng.bd = m_internalBitDepth[toChannelType(compID)];
+        clpRng.n = 0;
+
+        int xFrac; // = dx & 0xF;
+        int yFrac; // = dy & 0xF;
+
+        if (isLuma(compID))
+        {
+          xFrac = mv.x & 15;
+          yFrac = mv.y & 15;
+        }
+        else
+        {
+          xFrac = (mv.x * (1 << (1 - csx))) & 31;
+          yFrac = (mv.y * (1 << (1 - csy))) & 31;
+        }
+
+        const auto filterIdx = InterpolationFilter::Filter::DEFAULT_12TAP;
+
+        if (xFrac == 0 && yFrac == 0)
+        {
+          for (int by = 0; by < bh; by++)
+          {
+            for (int bx = 0; bx < bw; bx++)
+            {
+              dstImage[(y + by) * dstStride + x + bx] = srcImage[(y + by + yInt) * srcStride + x + bx + xInt];
+            }
+          }
+        }
+        else if (yFrac == 0)
+        {
+          m_if->filterHor(compID, srcImage + (y + yInt) * srcStride + (x + xInt), srcStride,
+            dstImage + y * dstStride + x, dstStride, bw, bh, xFrac, true, clpRng, filterIdx);
+        }
+        else if (xFrac == 0)
+        {
+          m_if->filterVer(compID, srcImage + (y + yInt) * srcStride + (x + xInt), srcStride,
+            dstImage + y * dstStride + x, dstStride, bw, bh, yFrac, true, true, clpRng, filterIdx);
+        }
+        else
+        {
+          const int       filterSize = isLuma(compID) ? NTAPS_LUMA_12TAP : NTAPS_CHROMA_6TAP;
+          const int       margin = (filterSize >> 1) - 1;
+          Pel             tempArray[(32 + NTAPS_LUMA_12TAP - 1) * 32];
+          const ptrdiff_t tempArrayStride = 32;
+
+          m_if->filterHor(compID, srcImage + (y + yInt - margin) * srcStride + (x + xInt), srcStride, tempArray,
+            tempArrayStride, bw, bh + filterSize - 1, xFrac, false, clpRng, filterIdx);
+          m_if->filterVer(compID, tempArray + margin * tempArrayStride, tempArrayStride, dstImage + y * dstStride + x,
+            dstStride, bw, bh, yFrac, false, true, clpRng, filterIdx);
+        }
+      }
+    }
+  }
+}
+#else
 void EncTemporalFilter::applyMotion(const Array2D<MotionVector> &mvs, const PelStorage &input, PelStorage &output) const
 {
   static const int lumaBlockSize = 8;
@@ -772,6 +1125,7 @@ void EncTemporalFilter::applyMotion(const Array2D<MotionVector> &mvs, const PelS
   }
 }
 
+#endif
 void EncTemporalFilter::bilateralFilter(const PelStorage &orgPic,
   std::deque<TemporalFilterSourcePicInfo> &srcFrameInfo,
   PelStorage &newOrgPic,
@@ -807,7 +1161,11 @@ void EncTemporalFilter::bilateralFilter(const PelStorage &orgPic,
     const int    bitShift = m_internalBitDepth[ChannelType::LUMA];
     const double offset   = 5.0 / (1 << (2 * BASELINE_BIT_DEPTH - 16)) * (1 << (2 * bitShift - 16));
 
+#if MCTF_IMPROVEMENTS
+    const int lumaBlockSize = m_unitSize;
+#else
     const int lumaBlockSize = 8;
+#endif
     const int csx           = getComponentScaleX(compID, m_chromaFormatIdc);
     const int csy           = getComponentScaleY(compID, m_chromaFormatIdc);
     const int blockSizeX = lumaBlockSize >> csx;

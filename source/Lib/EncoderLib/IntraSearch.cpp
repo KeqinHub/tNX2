@@ -102,6 +102,12 @@ IntraSearch::IntraSearch()
   {
     m_statePtRDOQ[i] = nullptr;
   }
+#if PDP_STORAGE
+  for( int i = 0; i < NUM_LUMA_MODE; i++ )
+  {
+    m_pdpIntraPredBuf[ i ] = nullptr;
+  }
+#endif
 }
 
 void IntraSearch::destroy()
@@ -2422,9 +2428,9 @@ bool IntraSearch::estIntraPredLumaQT(CodingUnit &cu, Partitioner &partitioner, c
               satdChecked[mode] = true;
             }
 #if JVET_AC0105_DIRECTIONAL_PLANAR
-#if PDP
-            const bool& enablePlanarSort = PU::determinePDPTemp(pu);
+#if PDP           
 #if JVET_AL0125_IMPROVEMENT_ON_MPM
+            const bool& enablePlanarSort = PU::determinePDPTemp(pu);
             bool planarDisable = false;
             if (cu.slice->getPnnMode() && IntraPredictionNN::hasPnnPrediction(cu))
             {
@@ -2432,6 +2438,7 @@ bool IntraSearch::estIntraPredLumaQT(CodingUnit &cu, Partitioner &partitioner, c
             }
             bool testDirPlanar = isLuma(partitioner.chType) && !(enablePlanarSort||planarDisable);
 #else
+            const bool& enablePlanarSort = PU::determinePDPTemp(pu);
             bool testDirPlanar = isLuma(partitioner.chType) && !enablePlanarSort;
 #endif
 #else
@@ -2453,7 +2460,7 @@ bool IntraSearch::estIntraPredLumaQT(CodingUnit &cu, Partitioner &partitioner, c
                 }
 #endif
                 intraPredWithCache(cu, partitioner, mi, piPred);
-                updateIntraCandListsLuma(mi, mode, numModesForFullRD, numHadCand, false);
+                dirPlanarCostList[dirPlanarModeIdx]= updateIntraCandListsLuma(mi, mode, numModesForFullRD, numHadCand, false);
               }
             }
             cu.plIdx = PlanarMode::PLANAR;
@@ -11484,7 +11491,17 @@ void IntraSearch::reduceHadCandList(static_vector<T, N>& candModeList, static_ve
       addMode = numConv < ((pu.cu)->slice->getPnnMode() ? 4 : 3);
 #endif
 #else
+#if TIMDM_OBIC_OPT
+      addMode = numConv < (
+#if MIP_ENC_OPT
+          5
+#else
+          3
+#endif
+          +addRDO);
+#else
       addMode = (numConv < 3);
+#endif
 #endif
       numConv += addMode ? 1:0;
     }
@@ -11607,6 +11624,10 @@ void IntraSearch::reduceHadCandList(static_vector<T, N>& candModeList, static_ve
   if (!(pu.cu)->slice->getPnnMode())
 #endif
   {
+#elif PDP
+  const bool& enablePlanarSort = PU::determinePDPTemp(pu);
+  if (!enablePlanarSort)
+{
 #endif
   static_vector<uint8_t, 2> sortedDirPlanarModes(2);
   static_vector<double, 2>  sortedDirPlanarCost(2);
@@ -11645,7 +11666,7 @@ void IntraSearch::reduceHadCandList(static_vector<T, N>& candModeList, static_ve
       break;
     }
   }
-  #if JVET_AJ0249_NEURAL_NETWORK_BASED
+#if JVET_AJ0249_NEURAL_NETWORK_BASED || PDP
   }
 #endif
 #endif

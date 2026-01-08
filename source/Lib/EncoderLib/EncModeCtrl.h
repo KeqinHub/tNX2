@@ -305,7 +305,11 @@ protected:
   int                   m_lumaLevelToDeltaQPLUT[LUMA_LEVEL_TO_DQP_LUT_MAXSIZE];
   int                   m_lumaQPOffset;
 #endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  std::map<int, double*>* m_bimQPMap{ nullptr };
+#else
   std::map<int, int*>  *m_bimQPMap;
+#endif
   bool                  m_fastDeltaQP;
   static_vector<ComprCUCtx, ( MAX_CU_DEPTH << 2 )> m_ComprCUCtxList;
   InterSearch*          m_pcInterSearch;
@@ -337,7 +341,11 @@ public:
   virtual void create               ( const EncCfg& cfg )                                                                   = 0;
   virtual void destroy              ()                                                                                      = 0;
   virtual void initCTUEncoding      ( const Slice &slice )                                                                  = 0;
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  virtual void initCULevel          ( Partitioner &partitioner, const CodingStructure& cs, double & deltaQPForLambda)       = 0;
+#else
   virtual void initCULevel          ( Partitioner &partitioner, const CodingStructure& cs )                                 = 0;
+#endif
   virtual void finishCULevel        ( Partitioner &partitioner )                                                            = 0;
 
 protected:
@@ -425,12 +433,16 @@ public:
   void setInterSearch                 (InterSearch* pcInterSearch)   { m_pcInterSearch = pcInterSearch; }
   void   setPltEnc                    ( bool b )                { m_doPlt = b; }
   bool   getPltEnc()                                      const { return m_doPlt; }
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  void   setBIMQPMap(std::map<int, double*>* qpMap) { m_bimQPMap = qpMap; }
+#else
   void   setBIMQPMap                  ( std::map<int, int*> *qpMap ) { m_bimQPMap = qpMap; }
   int    getBIMOffset                 ( int poc, int ctuId )
   {
     auto it = m_bimQPMap->find(poc);
     return (it == m_bimQPMap->end()) ? 0 : (*m_bimQPMap)[poc][ctuId];
   }
+#endif
 #if JVET_AJ0226_MTT_SKIP 
   void resetSplitSignalCostParams()
   {
@@ -742,7 +754,13 @@ void forceQTonlyMode()
 
 protected:
   void xExtractFeatures ( const EncTestMode encTestmode, CodingStructure& cs );
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  void xGetMinMaxQP     ( int& iMinQP, int& iMaxQP,
+                          double& deltaQPForLambda,
+                          const CodingStructure& cs, const Partitioner& pm, const int baseQP, const SPS& sps, const PPS& pps, const PartSplit splitMode );
+#else
   void xGetMinMaxQP     ( int& iMinQP, int& iMaxQP, const CodingStructure& cs, const Partitioner &pm, const int baseQP, const SPS& sps, const PPS& pps, const PartSplit splitMode );
+#endif
   int  xComputeDQP      ( const CodingStructure &cs, const Partitioner &pm );
 };
 
@@ -956,7 +974,11 @@ public:
   virtual void create             ( const EncCfg& cfg );
   virtual void destroy            ();
   virtual void initCTUEncoding    ( const Slice &slice );
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  virtual void initCULevel        ( Partitioner& partitioner, const CodingStructure& cs, double& deltaQPForLambda);
+#else
   virtual void initCULevel        ( Partitioner &partitioner, const CodingStructure& cs );
+#endif
   virtual void finishCULevel      ( Partitioner &partitioner );
 
   virtual bool tryMode            ( const EncTestMode& encTestmode, const CodingStructure &cs, Partitioner& partitioner );

@@ -5630,29 +5630,36 @@ void EncGOP::printOutSummary(uint32_t numAllPicCoded, bool isField, const bool p
   const bool calculateHdrMetrics = false;
 #endif
 
+  const bool replacePSNR = m_pcCfg->getReplacePSNR();
+  const bool replacePSNRwithRPR = printRprPsnr && replacePSNR;
+
   std::string header,metrics;
   std::string id="a";
   id += layerId == 0 ? " " : std::to_string(layerId);
-  m_gcAnalyzeAll.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr,
-                          printRprPsnr, bitDepths, useWPSNR, calculateHdrMetrics);
+
+#if WCG_WPSNR
+  if( useLumaWPSNR && replacePSNR )
+  {
+    m_gcAnalyzeWPSNR.printOut( header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr, printRprPsnr, bitDepths, useLumaWPSNR, replacePSNR, false );        
+  }
+  else
+#endif
+  m_gcAnalyzeAll.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr, printRprPsnr, bitDepths, useWPSNR, replacePSNR, calculateHdrMetrics);
   if( g_verbosity >= INFO ) std::cout<<header<<'\n'<<metrics<<std::endl;
 
   id="i";
   id += layerId == 0 ? " " : std::to_string(layerId);
-  m_gcAnalyzeI.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr,
-                        printRprPsnr, bitDepths, false, false);
+  m_gcAnalyzeI.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr, printRprPsnr, bitDepths, false, replacePSNR, false);
   if( g_verbosity >= DETAILS ) std::cout<< "\n\nI Slices--------------------------------------------------------\n"<<header<<'\n'<<metrics<<std::endl;
 
   id="p";
   id += layerId == 0 ? " " : std::to_string(layerId);
-  m_gcAnalyzeP.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr,
-                        printRprPsnr, bitDepths, false, false);
+  m_gcAnalyzeP.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr, printRprPsnr, bitDepths, false, replacePSNR, false);
   if( g_verbosity >= DETAILS ) std::cout<<"\n\nP Slices--------------------------------------------------------\n"<<header<<'\n'<<metrics<<std::endl;
 
   id="b";
   id += layerId == 0 ? " " : std::to_string(layerId);
-  m_gcAnalyzeB.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr,
-                        printRprPsnr, bitDepths, false, false);
+  m_gcAnalyzeB.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr, printRprPsnr, bitDepths, false, replacePSNR, false);
   if( g_verbosity >= DETAILS ) std::cout<<"\n\nB Slices--------------------------------------------------------\n"<<header<<'\n'<<metrics<<std::endl;
 
 #if WCG_WPSNR
@@ -5660,30 +5667,28 @@ void EncGOP::printOutSummary(uint32_t numAllPicCoded, bool isField, const bool p
   {
     id="w";
     id += layerId == 0 ? " " : std::to_string(layerId);
-    m_gcAnalyzeWPSNR.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr,
-                              printRprPsnr, bitDepths, useLumaWPSNR, false);
-    if( g_verbosity >= DETAILS ) std::cout<<"\nWPSNR SUMMARY --------------------------------------------------------\n"<<header<<'\n'<<metrics<<std::endl;
+    m_gcAnalyzeWPSNR.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM, printHexPsnr, printRprPsnr, bitDepths, useLumaWPSNR, replacePSNR, false);
+    if( g_verbosity >= INFO ) std::cout<<"\nWPSNR SUMMARY --------------------------------------------------------\n"<<header<<'\n'<<metrics<<std::endl;
 
   }
 #endif
 
-
   if (!m_pcCfg->getSummaryOutFilename().empty())
   {
-    m_gcAnalyzeAll.printSummary(chFmt, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryOutFilename());
+    m_gcAnalyzeAll.printSummary(chFmt, replacePSNRwithRPR, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryOutFilename());
   }
 
   if (!m_pcCfg->getSummaryPicFilenameBase().empty())
   {
-    m_gcAnalyzeI.printSummary(chFmt, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryPicFilenameBase()+"I.txt");
-    m_gcAnalyzeP.printSummary(chFmt, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryPicFilenameBase()+"P.txt");
-    m_gcAnalyzeB.printSummary(chFmt, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryPicFilenameBase()+"B.txt");
+    m_gcAnalyzeI.printSummary(chFmt, replacePSNRwithRPR, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryPicFilenameBase()+"I.txt");
+    m_gcAnalyzeP.printSummary(chFmt, replacePSNRwithRPR, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryPicFilenameBase()+"P.txt");
+    m_gcAnalyzeB.printSummary(chFmt, replacePSNRwithRPR, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryPicFilenameBase()+"B.txt");
   }
 
 #if WCG_WPSNR
   if (!m_pcCfg->getSummaryOutFilename().empty() && useLumaWPSNR)
   {
-    m_gcAnalyzeWPSNR.printSummary(chFmt, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryOutFilename());
+    m_gcAnalyzeWPSNR.printSummary(chFmt, replacePSNRwithRPR, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryOutFilename());
   }
 #endif
   if(isField)
@@ -5697,7 +5702,7 @@ void EncGOP::printOutSummary(uint32_t numAllPicCoded, bool isField, const bool p
     id="a";
     id += layerId == 0 ? " " : std::to_string(layerId);
     m_gcAnalyzeAllField.printOut(header, metrics, id, chFmt, printMSEBasedSNR, printSequenceMSE, printMSSSIM,
-                                 printHexPsnr, printRprPsnr, bitDepths, useWPSNR, false);
+                                 printHexPsnr, printRprPsnr, bitDepths, useWPSNR, replacePSNR, false);
     if (g_verbosity >= DETAILS)
     {
       std::cout << "\n\nSUMMARY INTERLACED ---------------------------------------------\n"
@@ -5706,12 +5711,11 @@ void EncGOP::printOutSummary(uint32_t numAllPicCoded, bool isField, const bool p
     }
     if (!m_pcCfg->getSummaryOutFilename().empty())
     {
-      m_gcAnalyzeAllField.printSummary(chFmt, printSequenceMSE, printHexPsnr, bitDepths,
-                                       m_pcCfg->getSummaryOutFilename());
+      m_gcAnalyzeAllField.printSummary(chFmt, replacePSNRwithRPR, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryOutFilename());
 #if WCG_WPSNR
       if (useLumaWPSNR)
       {
-        m_gcAnalyzeWPSNR.printSummary(chFmt, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryOutFilename());
+        m_gcAnalyzeWPSNR.printSummary(chFmt, replacePSNRwithRPR, printSequenceMSE, printHexPsnr, bitDepths, m_pcCfg->getSummaryOutFilename());
       }
 #endif
     }
@@ -6144,12 +6148,15 @@ void EncGOP::xCalculateAddPSNR(Picture* pcPic, PelUnitBuf cPicD, const AccessUni
 #endif
   double  upscaledPSNR[MAX_NUM_COMPONENT];
   double  upscaledMsssim[MAX_NUM_COMPONENT];
+  double  upscaledPSNRWeighted[ MAX_NUM_COMPONENT ];
+
   for(int i=0; i<MAX_NUM_COMPONENT; i++)
   {
     dPSNR[i]=0.0;
 #if WCG_WPSNR
     dPSNRWeighted[i]=0.0;
     MSEyuvframeWeighted[i] = 0.0;
+    upscaledPSNRWeighted[ i ] = 0.0;
 #endif
     upscaledPSNR[i] = 0.0;
   }
@@ -6297,14 +6304,14 @@ void EncGOP::xCalculateAddPSNR(Picture* pcPic, PelUnitBuf cPicD, const AccessUni
 
     if (m_pcEncLib->isResChangeInClvsEnabled())
     {
-      const CPelBuf& upscaledOrg = (sps.getUseLmcs() || m_pcCfg->getGopBasedTemporalFilterEnabled()) ? pcPic->M_BUFS( 0, PIC_TRUE_ORIGINAL_INPUT).get( compID ) : pcPic->M_BUFS( 0, PIC_ORIGINAL_INPUT).get( compID );
+      const CPelUnitBuf& upscaledOrg = (sps.getUseLmcs() || m_pcCfg->getGopBasedTemporalFilterEnabled()) ? pcPic->M_BUFS( 0, PIC_TRUE_ORIGINAL_INPUT) : pcPic->M_BUFS( 0, PIC_ORIGINAL_INPUT);
 
-      const uint32_t upscaledWidth = upscaledOrg.width - ( m_pcEncLib->getSourcePadding( 0 ) >> ::getComponentScaleX( compID, format ) );
-      const uint32_t upscaledHeight = upscaledOrg.height - ( m_pcEncLib->getSourcePadding( 1 ) >> ( !!bPicIsField + ::getComponentScaleY( compID, format ) ) );
+      const uint32_t upscaledWidth = upscaledOrg.get( compID ).width - ( m_pcEncLib->getSourcePadding( 0 ) >> ::getComponentScaleX( compID, format ) );
+      const uint32_t upscaledHeight = upscaledOrg.get( compID ).height - ( m_pcEncLib->getSourcePadding( 1 ) >> ( !!bPicIsField + ::getComponentScaleY( compID, format ) ) );
 
       // create new buffers with correct dimensions
       const CPelBuf upscaledRecPB( upscaledRec.get( compID ).bufAt( 0, 0 ), upscaledRec.get( compID ).stride, upscaledWidth, upscaledHeight );
-      const CPelBuf upscaledOrgPB( upscaledOrg.bufAt( 0, 0 ), upscaledOrg.stride, upscaledWidth, upscaledHeight );
+      const CPelBuf upscaledOrgPB( upscaledOrg.get( compID ).bufAt( 0, 0 ), upscaledOrg.get( compID ).stride, upscaledWidth, upscaledHeight );
 
 #if ENABLE_QPA
       const uint64_t upscaledSSD = xFindDistortionPlane( upscaledRecPB, upscaledOrgPB, useWPSNR ? bitDepth : 0, ::getComponentScaleX( compID, format ) );
@@ -6312,8 +6319,18 @@ void EncGOP::xCalculateAddPSNR(Picture* pcPic, PelUnitBuf cPicD, const AccessUni
       const uint64_t scaledSSD = xFindDistortionPlane( upsacledRecPB, upsacledOrgPB, 0 );
 #endif
 
-      upscaledPSNR[comp] = upscaledSSD ? 10.0 * log10( (double)maxval * maxval * upscaledWidth * upscaledHeight / (double)upscaledSSD ) : 999.99;
+      const double refValue = ( double ) maxval * maxval * upscaledWidth * upscaledHeight;
+
+      upscaledPSNR[comp] = upscaledSSD ? 10.0 * log10( refValue / (double)upscaledSSD ) : 999.99;
       upscaledMsssim[comp] = xCalculateMSSSIM (upscaledOrgPB.bufAt(0, 0), upscaledOrgPB.stride, upscaledRecPB.bufAt(0, 0), upscaledRecPB.stride, upscaledWidth, upscaledHeight, bitDepth);
+
+#if WCG_WPSNR
+      if( useLumaWPSNR )
+      {
+        const double uiSSDtempWeighted = xFindDistortionPlaneWPSNR( upscaledRecPB, upscaledOrgPB, 0, upscaledOrg.get( COMPONENT_Y ), compID, format );
+        upscaledPSNRWeighted[ comp ] = uiSSDtempWeighted ? 10.0 * log10( refValue / ( double ) uiSSDtempWeighted ) : 999.99;
+      }
+#endif
     }
     else if (picRefLayer)
     {
@@ -6325,6 +6342,15 @@ void EncGOP::xCalculateAddPSNR(Picture* pcPic, PelUnitBuf cPicD, const AccessUni
       const uint64_t upscaledSSD = xFindDistortionPlane(p, o, 0);
 #endif
       upscaledPSNR[comp] = upscaledSSD ? 10.0 * log10((double) fRefValue / (double) upscaledSSD) : 999.99;
+
+#if WCG_WPSNR
+      if( useLumaWPSNR )
+      {
+        const double uiSSDtempWeighted = xFindDistortionPlaneWPSNR( p, o, 0, org.get( COMPONENT_Y ), compID, format );
+        upscaledPSNRWeighted[ comp ] = uiSSDtempWeighted ? 10.0 * log10( fRefValue / ( double ) uiSSDtempWeighted ) : 999.99;
+      }
+#endif
+
       if (printMSSSIM)
       {
         const uint32_t upscaledWidth = o.width - ( m_pcEncLib->getSourcePadding( 0 ) >> ::getComponentScaleX( compID, format ) );
@@ -6434,9 +6460,23 @@ void EncGOP::xCalculateAddPSNR(Picture* pcPic, PelUnitBuf cPicD, const AccessUni
 #if WCG_WPSNR
   if (useLumaWPSNR)
   {
-    m_gcAnalyzeWPSNR.addResult( dPSNRWeighted, (double)uibits, MSEyuvframeWeighted, upscaledPSNR, msssim, upscaledMsssim, isEncodeLtRef );
+    m_gcAnalyzeWPSNR.addResult( dPSNRWeighted, (double)uibits, MSEyuvframeWeighted, upscaledPSNRWeighted, msssim, upscaledMsssim, isEncodeLtRef );
   }
 #endif
+
+  double* psnr = dPSNR;
+
+  if( m_pcCfg->getReplacePSNR() )
+  {
+    if( m_pcCfg->getUpscaledOutput() == 2 )
+    {
+      psnr = useLumaWPSNR ? upscaledPSNRWeighted : upscaledPSNR;
+    }
+    else if( useLumaWPSNR )
+    {
+      psnr = dPSNRWeighted;
+    }
+  }
 
   char c = (pcSlice->isIntra() ? 'I' : pcSlice->isInterP() ? 'P' : 'B');
   if (! pcPic->referenced)
@@ -6463,7 +6503,7 @@ void EncGOP::xCalculateAddPSNR(Picture* pcPic, PelUnitBuf cPicD, const AccessUni
          pcSlice->getSliceQp(),
          uibits );
 
-    msg( NOTICE, " [Y %6.4lf dB    U %6.4lf dB    V %6.4lf dB]", dPSNR[COMPONENT_Y], dPSNR[COMPONENT_Cb], dPSNR[COMPONENT_Cr] );
+    msg( NOTICE, " [Y %6.4lf dB    U %6.4lf dB    V %6.4lf dB]", psnr[COMPONENT_Y], psnr[COMPONENT_Cb], psnr[COMPONENT_Cr] );
 
 #if EXTENSION_360_VIDEO
     m_ext360.printPerPOCInfo(NOTICE);
@@ -6474,8 +6514,7 @@ void EncGOP::xCalculateAddPSNR(Picture* pcPic, PelUnitBuf cPicD, const AccessUni
       uint64_t xPsnr[MAX_NUM_COMPONENT];
       for (int i = 0; i < MAX_NUM_COMPONENT; i++)
       {
-        std::copy(reinterpret_cast<uint8_t *>(&dPSNR[i]), reinterpret_cast<uint8_t *>(&dPSNR[i]) + sizeof(dPSNR[i]),
-                  reinterpret_cast<uint8_t *>(&xPsnr[i]));
+        std::copy(reinterpret_cast<uint8_t *>(&psnr[i]), reinterpret_cast<uint8_t *>(&psnr[i]) + sizeof( psnr[i]), reinterpret_cast<uint8_t *>(&xPsnr[i]));
       }
       msg(NOTICE, " [xY %16" PRIx64 " xU %16" PRIx64 " xV %16" PRIx64 "]", xPsnr[COMPONENT_Y], xPsnr[COMPONENT_Cb], xPsnr[COMPONENT_Cr]);
 

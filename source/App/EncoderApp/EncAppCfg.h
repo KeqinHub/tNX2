@@ -1362,7 +1362,15 @@ protected:
   int                   m_gopBasedTemporalFilterPastRefs;
   int                   m_gopBasedTemporalFilterFutureRefs;
   std::map<int, double> m_gopBasedTemporalFilterStrengths;             ///< Filter strength per frame for the GOP-based Temporal Filter
+#if MCTF_IMPROVEMENTS || BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  int                   m_gopBasedTemporalFilterUnitSize;
+#endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  int                   m_bimEnabled;
+  int                   m_bimUnitSize;
+#else
   bool                  m_bimEnabled;
+#endif
   bool                  m_dpfEnabled;
   int                   m_dpfKeyLen;
   int                   m_dpfNonkeyLen;
@@ -1464,6 +1472,7 @@ protected:
 #if CONVERT_NUM_TU_SPLITS_TO_CFG
   int         m_maxNumTUs;
 #endif
+  bool        m_replacePSNR;
 
   // internal member functions
   bool  xCheckParameter ();                                   ///< check validity of configuration values

@@ -8197,9 +8197,9 @@ void CABACReader::mdip_flag(CodingUnit& cu)
 {
   cu.mdipFlag = false;
 #if DIMD && !JVET_AJ0249_NEURAL_NETWORK_BASED
-  if (cu.dimd)
+  if (cu.dimdFlag)
   {
-    cu.mdip = false;
+    cu.mdipFlag = false;
     return;
   }
 #endif

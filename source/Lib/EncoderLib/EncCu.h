@@ -709,6 +709,9 @@ private:
 #if WCG_EXT && ER_CHROMA_QP_WCG_PPS
                               const bool useWCGChromaControl,
 #endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+                              double deltaQPForLambda,
+#endif
                               const bool updateRdCostLambda );
 #endif
   double                m_sbtCostSave[2];

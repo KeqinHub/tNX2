@@ -1367,7 +1367,11 @@ void IntraPrediction::predIntraAng( const ComponentID compId, PelBuf &piPred, co
 #else
           m_ipaParam.applyPDPC 
 #endif
-          && pu.cu->dimdInfo.dimdModes[i + 1] == PLANAR_IDX)
+          && pu.cu->dimdInfo.dimdModes[i + 1] == PLANAR_IDX
+#if JVET_AG0146_DIMD_ITMP_IBC
+          && !pu.cu->isBvDimd
+#endif
+          )
         {
           xIntraPredPlanarDcPdpc(srcBuf, dimdBuffer[i].buf, dimdBuffer[i].stride, width, height
 #if CIIP_EXTENSION
@@ -1571,7 +1575,7 @@ void IntraPrediction::predIntraAng( const ComponentID compId, PelBuf &piPred, co
 #if CIIP_EXTENSION
       if( (m_ipaParam.applyPDPC || pu.ciipPDPC))
       {
-        xIntraPredPlanarDcPdpc( srcBuf, piPred.buf, piPred.stride, width, height, pu.ciipPDPC );
+        xIntraPredPlanarDcPdpc(srcBuf3rd, predNonAng.buf, predNonAng.stride, width, height, pu.ciipPDPC );
       }
 #else
       if(m_ipaParam.applyPDPC)
@@ -2043,7 +2047,7 @@ bool IntraPrediction::xPredIntraOpt(PelBuf &pDst, const PredictionUnit &pu, cons
   auto ref = shortLen ? refS : refF;
 #if PDP
   int16_t*** filter = pu.cu->mipFlag ? (pu.mipTransposedFlag ? g_pdpFiltersMip[modeIdx+16][sizeIdx] : g_pdpFiltersMip[modeIdx][sizeIdx]) : g_pdpFilters[modeIdx][sizeIdx];
-  width  = pDst.width;
+  width  = std::max(pDst.width, static_cast<SizeType>(2));
   height = ((height == 32) && !pu.cu->mipFlag) ? pu.lumaSize().height : pDst.height;
 #else
   int16_t*** filter = g_pdpFilters[modeIdx][sizeIdx];
@@ -2772,11 +2776,7 @@ void IntraPrediction::xPredIntraAng( const CPelBuf &pSrc, PelBuf &pDst, const Ch
         continue;
       }
 #endif
-#if TIMD
-      int frac32precision = bExtIntraDir ? ((-k * absInvAngle + 16) >> 5) : ((-k * absInvAngle + 8) >> 4);
-#else
       int frac32precision = (-k * absInvAngle + 8) >> 4;
-#endif
       int intpel = frac32precision >> 5;
       int fracpel = frac32precision & 31;
       //std::cout << " fracPel: " << fracpel << std::endl;
@@ -4807,7 +4807,7 @@ void IntraPrediction::xFillReferenceSamples2(const CPelBuf &recoBuf, const CompA
     && !cu.mipFlag
 #endif
 #if JVET_AC0105_DIRECTIONAL_PLANAR
-    && !cu.plIdx
+    && cu.plIdx == PlanarMode::PLANAR
 #endif
     && multiRefIdx == 0 )
 #endif
@@ -11561,7 +11561,7 @@ void IntraPrediction::deriveDimdModeAdaptive(const CPelBuf &recoBuf, const CompA
     cu.dimdInfo.dimdFusionWeight[0] = iRatio[0];
     int sumWeightReal = iRatio[0];
     int countBlendModeNew = countBlendMode;
-    int lastFilled = 0;
+    uint32_t lastFilled = 0;
     for (int i = 1; i < countBlendMode - 2; i++)
     {
       cu.dimdInfo.dimdFusionWeight[i] = iRatio[i];
@@ -11592,7 +11592,7 @@ void IntraPrediction::deriveDimdModeAdaptive(const CPelBuf &recoBuf, const CompA
       int diff = sumWeightReal - sumWeight;
       for (int j = 0; j < sumWeight; j++)
       {
-        for (int i = lastFilled; i >= 1; i--)
+        for (uint32_t i = lastFilled; i >= 1; i--)
         {
           CHECK( i < 0, "Wrong index" );
           CHECK( i >= DIMD_FUSION_NUM - 1, "Wrong index" );
@@ -14825,6 +14825,7 @@ void IntraPrediction::searchCandidateFromOnePicIntra( CodingUnit* pcCU, Pel** ta
     m_mtmpCostList = refineMtmpCostList[0];
   }
   static_vector<TempLibFast, MTMP_NUM>& refMtmpCandListTemp = useMR ? m_mtmpCandListUseMR : m_mtmpCandList;
+  static_vector<uint64_t, MTMP_NUM>&    refMtmpCostListTemp = useMR ? m_mtmpCostListUseMR : m_mtmpCostList;
 #else
   m_mtmpCandList = refineMtmpCandList[0];
   m_mtmpCostList = refineMtmpCostList[0];
@@ -14890,8 +14891,10 @@ void IntraPrediction::searchCandidateFromOnePicIntra( CodingUnit* pcCU, Pel** ta
             for (int updatePos = (int)refMtmpCandListTemp.size() - 1; updatePos > pos; updatePos--)
             {
               refMtmpCandListTemp[updatePos] = refMtmpCandListTemp[updatePos - 1];
+              refMtmpCostListTemp[updatePos] = refMtmpCostListTemp[updatePos - 1];
             }
             refMtmpCandListTemp[pos] = refineMtmpCandList[temIdx][candIdx];
+            refMtmpCostListTemp[pos] = refineMtmpCostList[temIdx][candIdx];
 #else
           if (pos < m_mtmpCandList.size())
           {
@@ -14907,6 +14910,7 @@ void IntraPrediction::searchCandidateFromOnePicIntra( CodingUnit* pcCU, Pel** ta
           {
             // TL candidates are appended sequentially if the list size is less than MTMP_NUM
             refMtmpCandListTemp.push_back(refineMtmpCandList[temIdx][candIdx]);
+            refMtmpCostListTemp.push_back(refineMtmpCostList[temIdx][candIdx]);
           }
 #endif
         }
@@ -14956,10 +14960,12 @@ void IntraPrediction::searchCandidateFromOnePicIntra( CodingUnit* pcCU, Pel** ta
   {
     m_tmpNumCandUseMR = static_cast<int>(m_mtmpCandListUseMR.size());
     m_tmpNumCandUseMR = static_cast<int>(refMtmpCandListTemp.size());
+    CHECKD(m_tmpNumCandUseMR != m_mtmpCostListUseMR.size(), "MR Cand and Cost have different sizes");
   }
   else
   {
     m_tmpNumCand = (int)m_mtmpCandList.size();
+    CHECKD(m_tmpNumCand != m_mtmpCostList.size(), "Cand and Cost have different sizes");
   }
   if (useMR)
   {
@@ -15234,6 +15240,7 @@ void IntraPrediction::searchCandidateFromOnePicIntra( CodingUnit* pcCU, Pel** ta
     m_mtmpCandListUseMR = refineMtmpCandList[0];
     m_mtmpCostListUseMR = refineMtmpCostList[0];
     static_vector<TempLibFast, MTMP_NUM>& refMtmpCandListTemp = m_mtmpCandListUseMR;
+    static_vector<uint64_t, MTMP_NUM>&    refMtmpCostListTemp = m_mtmpCostListUseMR;
     if (tempType == RefTemplateType::L_SHAPE_TEMPLATE && needTopLeft)
     {
 #if JVET_AI0129_INTRA_TMP_OVERLAPPING_REFINEMENT
@@ -15281,14 +15288,17 @@ void IntraPrediction::searchCandidateFromOnePicIntra( CodingUnit* pcCU, Pel** ta
               for (int updatePos = (int) refMtmpCandListTemp.size() - 1; updatePos > pos; updatePos--)
               {
                 refMtmpCandListTemp[updatePos] = refMtmpCandListTemp[updatePos - 1];
+                refMtmpCostListTemp[updatePos] = refMtmpCostListTemp[updatePos - 1];
               }
               refMtmpCandListTemp[pos] = refineMtmpCandList[temIdx][candIdx];
+              refMtmpCostListTemp[pos] = refineMtmpCostList[temIdx][candIdx];
             }
 #if JVET_AI0129_INTRA_TMP_OVERLAPPING_REFINEMENT
             else
             {
               // TL candidates are appended sequentially if the list size is less than MTMP_NUM
               refMtmpCandListTemp.push_back(refineMtmpCandList[temIdx][candIdx]);
+              refMtmpCostListTemp.push_back(refineMtmpCostList[temIdx][candIdx]);
             }
 #endif
           }

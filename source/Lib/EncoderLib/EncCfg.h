@@ -744,8 +744,17 @@ protected:
   bool      m_bFastUDIUseMPMEnabled;
   bool      m_bFastMEForGenBLowDelayEnabled;
   bool      m_gopBasedTemporalFilterEnabled;
+#if MCTF_IMPROVEMENTS || BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  int       m_gopBasedTemporalFilterUnitSize;
+#endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  int       m_bimEnabled;
+  int       m_bimUnitSize;
+  std::map<int, double*> m_adaptQPmap;
+#else
   bool      m_bimEnabled;
   std::map<int, int*> m_adaptQPmap;
+#endif
   bool      m_noPicPartitionFlag;                             ///< no picture partitioning flag (single tile, single slice)
   bool      m_mixedLossyLossless;                             ///< enable mixed lossy/lossless coding
 
@@ -1415,6 +1424,7 @@ protected:
 #if CONVERT_NUM_TU_SPLITS_TO_CFG
   int         m_maxNumTUs;
 #endif
+  bool        m_replacePSNR;
   bool        m_craAPSreset;
   bool        m_rprRASLtoolSwitch;
   bool        m_refLayerMetricsEnabled;
@@ -2525,11 +2535,21 @@ public:
 
   void setGopBasedTemporalFilterEnabled(const bool b) { m_gopBasedTemporalFilterEnabled = b; }
   bool getGopBasedTemporalFilterEnabled() const { return m_gopBasedTemporalFilterEnabled; }
+  #if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  void      setBIM                          (int flag)                   { m_bimEnabled = flag;      }
+  int       getBIM                          () const                     { return m_bimEnabled;      }
+  void      setBIMUnitSize                  (int flag)                   { m_bimUnitSize = flag;     }
+  int       getBIMUnitSize                  () const                     { return m_bimUnitSize;     }
+  void      setAdaptQPmap                   (std::map<int, double*> map) { m_adaptQPmap = map;       }
+  double*   getAdaptQPmap                   (int poc)                    { return m_adaptQPmap[poc]; }
+  std::map<int, double*> *getAdaptQPmap     ()                           { return &m_adaptQPmap;     }
+#else
   void      setBIM                          (bool flag)               { m_bimEnabled = flag; }
   bool      getBIM                          ()                        { return m_bimEnabled; }
   void      setAdaptQPmap                   (std::map<int, int*> map) { m_adaptQPmap = map; }
   int*      getAdaptQPmap                   (int poc)                 { return m_adaptQPmap[poc]; }
   std::map<int, int*> *getAdaptQPmap        ()                        { return &m_adaptQPmap; }
+#endif
 
   void      setDPF                          (bool flag)               { m_dpfEnabled = flag; }
   void      setDPFKeyLen                    (int i)                   { m_dpfKeyLen = i; }
@@ -3858,13 +3878,15 @@ public:
   void        setAvoidIntraInDepLayer(bool b)                        { m_avoidIntraInDepLayer = b; }
   bool        getAvoidIntraInDepLayer()                        const { return m_avoidIntraInDepLayer; }
 #if CONVERT_NUM_TU_SPLITS_TO_CFG
-  void         setMaxNumTUs( int num )                               { m_maxNumTUs = num;  }
-  int          getMaxNumTUs()                                  const { return m_maxNumTUs; }
+  void        setMaxNumTUs( int num )                                { m_maxNumTUs = num;  }
+  int         getMaxNumTUs()                                   const { return m_maxNumTUs; }
 #endif
 #if JVET_AJ0249_NEURAL_NETWORK_BASED
-  void setNnipMode(const bool nnip) { m_nnip = nnip; }
-  bool getNnipMode() const { return m_nnip; }
+  void        setNnipMode(const bool nnip)                           { m_nnip = nnip; }
+  bool        getNnipMode()                                    const { return m_nnip; }
 #endif
+  void        setReplacePSNR( bool replacePSNR )                     { m_replacePSNR = replacePSNR; }
+  bool        getReplacePSNR()                                 const { return m_replacePSNR; }
   void        setExplicitILRP(bool b)                        { m_explicitILRP = b; }
   bool        getExplicitILRP()                        const { return m_explicitILRP; }
   void        setEncILOpt(bool b)                            { m_encILOpt = b; }

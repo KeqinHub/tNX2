@@ -172,7 +172,9 @@ using TypeSadlLFUnified = int16_t;
 #define JVET_AK0118_BF_FOR_INTRA_PRED                     1 // JVET-AK0118: Bilateral Filter for Intra Prediction
 #define JVET_AJ0249_NEURAL_NETWORK_BASED                  1 // JVET-AJ0249: Neural network-based intra prediction with DIMD mode derivation
 #define TMRL                                              1 // Template-based Multiple Reference Line
+#if JVET_AJ0249_NEURAL_NETWORK_BASED
 #define JVET_AL0125_IMPROVEMENT_ON_MPM                    1 // JVET-AL0125: improvement on MPM
+#endif
 #define JVET_AH0065_RELAX_LINE_BUFFER                     1 // JVET-AH0065: Relaxing line buffer restriction
 #define EIP                                               1 // JVET-AG0058, JVET-AH0086, JVET-AI0066, JVET-AJ0082
 
@@ -478,6 +480,8 @@ using TypeSadlLFUnified = int16_t;
 
 #define TCQ_8STATES                                       1 // DQ 8 states
 
+#define MCTF_IMPROVEMENTS                                 1 // 1) define m_unitSize = 16 , 2) use 12tap inter mc filter in MCTF (6 in VTM), 3) reuse inter filter function (with simd)
+#define BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION            1 // set BIM = 2 enables only lambda adaptation using the QP offset derived from BIM
 // clang-format off
 
 #if IF_12TAP

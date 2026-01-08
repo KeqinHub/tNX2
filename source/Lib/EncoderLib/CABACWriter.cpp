@@ -2354,7 +2354,7 @@ void CABACWriter::intra_luma_pred_mode( const PredictionUnit& pu )
 void CABACWriter::mdip_flag(const CodingUnit& cu)
 {
 #if DIMD && !JVET_AJ0249_NEURAL_NETWORK_BASED
-  if (cu.dimd)
+  if (cu.dimdFlag)
   {
     return;
   }

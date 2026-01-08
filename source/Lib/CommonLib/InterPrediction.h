@@ -1123,7 +1123,7 @@ public:
 #endif
 
 #if MULTI_PASS_DMVR
-  void       xBDMVRFillBlkPredPelBuffer(const PredictionUnit& pu, const Picture& refPic, const Mv& _mv, PelUnitBuf& dstBuf, const ClpRng& clpRng);
+  void       xBDMVRFillBlkPredPelBuffer(const PredictionUnit& pu, const Picture& refPic, const Mv& _mv, PelUnitBuf& dstBuf, const ClpRng& clpRng, const ScalingRatio *scalingRatio = 0 );
 #endif
 #if MULTI_PASS_DMVR
   static Distortion getDecoderSideDerivedMvCost(const Mv& mvStart, const Mv& mvCur, int searchRangeInFullPel, int weight);

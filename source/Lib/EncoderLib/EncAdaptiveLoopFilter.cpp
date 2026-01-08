@@ -5893,6 +5893,7 @@ void  EncAdaptiveLoopFilter::alfEncoderCtb(CodingStructure& cs, AlfParam& alfPar
       if (withSA)
       {
         iterFrom = 1, iterTo = 2;
+        copyIndices(m_modes, m_indexTmp, ChannelType::LUMA);
       }
       for (int iter = iterFrom; iter < iterTo; iter++)
 #else

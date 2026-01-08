@@ -1116,7 +1116,12 @@ void EncCu::xCompressCU( CodingStructure*& tempCS, CodingStructure*& bestCS, Par
     m_modeCtrl->setCurrCsArea(currCsArea);
     m_modeCtrl->setQpCtu(m_pcSliceEncoder->getQpCtu());
   }
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  double deltaQPForLambda = 0.0;
+  m_modeCtrl->initCULevel( partitioner, *tempCS, deltaQPForLambda );
+#else
   m_modeCtrl->initCULevel( partitioner, *tempCS );
+#endif
 #if INTRA_OBMC
   m_pcInterSearch->setDIMDForOBMC(false);
   m_pcInterSearch->setModeGetCheck(0, false);
@@ -1368,6 +1373,9 @@ void EncCu::xCompressCU( CodingStructure*& tempCS, CodingStructure*& bestCS, Par
         updateLambda (&slice, currTestMode.qp,
 #if WCG_EXT && ER_CHROMA_QP_WCG_PPS
                       m_pcEncCfg->getWCGChromaQPControl().isEnabled(),
+#endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+                      deltaQPForLambda,
 #endif
                       CS::isDualITree (*tempCS) || (partitioner.currDepth == 0));
       }
@@ -1866,6 +1874,9 @@ void EncCu::updateLambda(Slice *slice, const int dQP,
 #if WCG_EXT && ER_CHROMA_QP_WCG_PPS
                          const bool useWCGChromaControl,
 #endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+                         double deltaQPForLambda,
+#endif
                          const bool updateRdCostLambda)
 {
 #if WCG_EXT && ER_CHROMA_QP_WCG_PPS
@@ -1888,7 +1899,12 @@ void EncCu::updateLambda(Slice *slice, const int dQP,
 #else
   const double oldLambda = m_pcSliceEncoder->calculateLambda(slice, m_pcSliceEncoder->getGopId(), oldQP, oldQP, qp);
 #endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  double newLambda = oldLambda * pow(2.0, ((double)dQP - oldQP) / 3.0);
+  newLambda = newLambda * pow(2.0, deltaQPForLambda / 3.0);
+#else
   const double newLambda = oldLambda * pow (2.0, ((double)dQP - oldQP) / 3.0);
+#endif
 #if RDOQ_CHROMA_LAMBDA
   const double lambdaArray[MAX_NUM_COMPONENT] = {newLambda / m_pcRdCost->getDistortionWeight (COMPONENT_Y),
                                                  newLambda / m_pcRdCost->getDistortionWeight (COMPONENT_Cb),

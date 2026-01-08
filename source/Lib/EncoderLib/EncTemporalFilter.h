@@ -42,6 +42,9 @@
 #include <sstream>
 #include <map>
 #include <deque>
+#if MCTF_IMPROVEMENTS
+#include "CommonLib/InterpolationFilter.h"
+#endif
 
 
 //! \ingroup EncoderLib
@@ -53,6 +56,9 @@ struct MotionVector
   int     y     = 0;
   int64_t error = std::numeric_limits<int64_t>::max();
   int     noise = 0;
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  double overlap = 0.0;
+#endif
 
   MotionVector() = default;
   void set(int vectorX, int vectorY, int64_t errorValue)
@@ -122,7 +128,22 @@ public:
             const InputColourSpaceConversion colorSpaceConv, const int qp,
             const std::map<int, double> &temporalFilterStrengths, const int pastRefs, const int futureRefs,
             const int firstValidFrame, const int lastValidFrame, const bool bMCTFenabled,
-            std::map<int, int *> *adaptQPmap, const bool bBIMenabled, const int ctuSize);
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+            std::map<int, double*>* adaptQPmap,
+#else
+            std::map<int, int *> *adaptQPmap, 
+#endif
+            const bool bBIMenabled, const int ctuSize
+#if MCTF_IMPROVEMENTS || BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+            , const int unitSize
+#endif
+#if MCTF_IMPROVEMENTS
+            , InterpolationFilter* pcInterpolationFilter
+#endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+            , const int bimSize
+#endif
+            );
 
   bool filter(PelStorage *orgPic, int frame);
 
@@ -137,7 +158,9 @@ private:
   static const int m_padding;
   static constexpr int NTAPS = 6;
   static constexpr int HALF_NTAPS = ( NTAPS - 1 ) / 2;
+#if !MCTF_IMPROVEMENTS
   static const int16_t m_interpolationFilter[ 16 ][ NTAPS ];
+#endif
   static const double m_refStrengths[2][4];
   static const int m_cuTreeThresh[4];
 
@@ -169,10 +192,22 @@ private:
   int m_firstValidFrame;
   int m_lastValidFrame;
   bool m_mctfEnabled;
+#if MCTF_IMPROVEMENTS || BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  int m_unitSize;
+#endif
   bool m_bimEnabled;
   int m_numCtu;
   int m_ctuSize;
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  int m_numBimBlocks;
+  int m_bimSize;
+  std::map<int, double*>* m_ctuAdaptedQP;
+#else
   std::map<int, int*> *m_ctuAdaptedQP;
+#endif
+#if MCTF_IMPROVEMENTS
+  InterpolationFilter* m_if;
+#endif
 
   // Private functions
   void subsampleLuma(const PelStorage &input, PelStorage &output, const int factor = 2) const;

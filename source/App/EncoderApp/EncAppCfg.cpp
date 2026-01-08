@@ -1516,7 +1516,12 @@ bool EncAppCfg::parseCfg( int argc, char* argv[] )
   ("SmoothQPReductionModelScaleInter",                m_smoothQPReductionModelScaleInter,                 -1.0, "Scale parameter of the QP reduction model for inter pictures")
   ("SmoothQPReductionModelOffsetInter",               m_smoothQPReductionModelOffsetInter,                27.0, "Offset parameter of the QP reduction model for inter pictures")
   ("SmoothQPReductionLimitInter",                     m_smoothQPReductionLimitInter,                        -4, "Threshold parameter for controlling maximum amount of QP reduction by the QP reduction model for inter pictures")
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION
+  ("BIM",                                             m_bimEnabled,                                          2, "Block Importance Mapping QP adaptation depending on estimated propagation of reference samples. 0 = Off, 1 = On with QP and lambda adaptation, 2 = On with lambda adaptation only")
+  ("BIMunitSize",                                     m_bimUnitSize,                                        32, "Block size for derivation of BIM offsets (applied on CTU size)")
+#else
   ("BIM",                                             m_bimEnabled,                                      false, "Block Importance Mapping QP adaptation depending on estimated propagation of reference samples.")
+#endif
   ("UseIdentityTableForNon420Chroma",                 m_useIdentityTableForNon420Chroma,                  true, "True: Indicates that 422/444 chroma uses identity chroma QP mapping tables; False: explicit Qp table may be specified in config")
   ("SameCQPTablesForAllChroma",                       m_chromaQpMappingTableParams.m_sameCQPTableForAllChromaFlag,                        true, "0: Different tables for Cb, Cr and joint Cb-Cr components, 1 (default): Same tables for all three chroma components")
   ("QpInValCb",                                       cfg_qpInValCb,                            cfg_qpInValCb, "Input coordinates for the QP table for Cb component")
@@ -2206,11 +2211,18 @@ bool EncAppCfg::parseCfg( int argc, char* argv[] )
     ("TemporalFilter",               m_gopBasedTemporalFilterEnabled,                     false, "Enable GOP based temporal filter. Disabled per default")
     ("TemporalFilterPastRefs",       m_gopBasedTemporalFilterPastRefs,          TF_DEFAULT_REFS, "Number of past references for temporal prefilter")
     ("TemporalFilterFutureRefs",     m_gopBasedTemporalFilterFutureRefs,        TF_DEFAULT_REFS, "Number of future references for temporal prefilter")
+#if MCTF_IMPROVEMENTS
+    ("TemporalFilterUnitSize",       m_gopBasedTemporalFilterUnitSize,                       16, "Block size for GOP based temporal filtering operation")
+#endif
+#if BIM_IMPROVEMENTS_FOR_LAMBDA_ADAPTATION && !MCTF_IMPROVEMENTS
+    ("TemporalFilterUnitSize",       m_gopBasedTemporalFilterUnitSize,                        8, "Block size for GOP based temporal filtering operation")
+#endif
     ("FirstValidFrame",              m_firstValidFrame,                                       0, "First valid frame")
     ("LastValidFrame",               m_lastValidFrame,                                  MAX_INT, "Last valid frame")
 #if JVET_AJ0249_NEURAL_NETWORK_BASED
-    ("IntraNN",                                       m_intraNN,                                            true, "Neural Network Intra Prediction: 1 activated, 0 deactivated")
+    ("IntraNN",                      m_intraNN,                                            true, "Neural Network Intra Prediction: 1 activated, 0 deactivated")
 #endif
+    ("ReplacePSNR",                  m_replacePSNR,                                       false, "Replace PSNR with PSNR2 or wPSNR in the log" )
     ("TemporalFilterStrengthFrame*", m_gopBasedTemporalFilterStrengths, std::map<int, double>(), "Strength for every * frame in GOP based temporal filter, where * is an integer."
                                                                                                                   " E.g. --TemporalFilterStrengthFrame8 0.95 will enable GOP based temporal filter at every 8th frame with strength 0.95");
   
@@ -6530,6 +6542,14 @@ bool EncAppCfg::xCheckParameter()
     {
       msg(WARNING, "Number of frames used for temporal prefilter is different from default.\n");
     }
+#if MCTF_IMPROVEMENTS
+    xConfirmPara(m_gopBasedTemporalFilterUnitSize < 8,
+      "GOP Based Temmporal Fitler unit size has to be bigger or equal than 8");
+    xConfirmPara(m_gopBasedTemporalFilterUnitSize > 32,
+      "GOP Based Temmporal Fitler unit size has to be smaller or equal than 32");
+    xConfirmPara(m_gopBasedTemporalFilterUnitSize& (m_gopBasedTemporalFilterUnitSize - 1),
+      "GOP Based Temmporal Fitler unit size has to be a power of 2");
+#endif
   }
   if (m_bimEnabled)
   {
@@ -7233,7 +7253,14 @@ void EncAppCfg::xPrintParameter()
   {
     msg(VERBOSE, "RPLofDepLayerInSH:%d ", m_rplOfDepLayerInSh);
   }
+#if MCTF_IMPROVEMENTS
+  msg(VERBOSE, "TemporalFilter(%dx%d):%d/%d ", m_gopBasedTemporalFilterUnitSize,
+    m_gopBasedTemporalFilterUnitSize,
+    m_gopBasedTemporalFilterPastRefs,
+    m_gopBasedTemporalFilterFutureRefs);
+#else
   msg(VERBOSE, "TemporalFilter:%d/%d ", m_gopBasedTemporalFilterPastRefs, m_gopBasedTemporalFilterFutureRefs);
+#endif
 
 #if TOOLS
   //intra

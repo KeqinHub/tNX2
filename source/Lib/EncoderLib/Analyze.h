@@ -183,7 +183,7 @@ public:
 
   void printOut(std::string &header, std::string &metrics, const std::string &delim, ChromaFormat chFmt,
                 bool printMSEBasedSNR, bool printSequenceMSE, bool printMSSSIM, bool printHexPsnr, bool printRprPsnr,
-                const BitDepths &bitDepths, bool useWPSNR, [[maybe_unused]] bool printHdrMetrics)
+                const BitDepths &bitDepths, bool useWPSNR, const bool replacePSNR, [[maybe_unused]] bool printHdrMetrics)
   {
     std::ostringstream headeross, metricoss;
 
@@ -243,7 +243,14 @@ public:
       calculateCombinedValues(chFmt, psnrYUV, mseYUV, bitDepths);
     }
 
-    if (useWPSNR)
+    if( printRprPsnr && replacePSNR )
+    {
+      addField( "Y-PSNR   ", "%-8.4lf ", m_upscaledPSNR[ COMPONENT_Y ] / ( double ) getNumPic() );
+      addField( "U-PSNR   ", "%-8.4lf ", m_upscaledPSNR[ COMPONENT_Cb ] / ( double ) getNumPic(), withchroma );
+      addField( "V-PSNR   ", "%-8.4lf ", m_upscaledPSNR[ COMPONENT_Cr ] / ( double ) getNumPic(), withchroma );
+      addField( "YUV-PSNR ", "%-8.4lf ", psnrYUV, withchroma );
+    }
+    else if( useWPSNR )
     {
       addField("Y-WPSNR   ", "%-8.4lf  ", getWPSNR(COMPONENT_Y));
       addField("U-WPSNR   ", "%-8.4lf  ", getWPSNR(COMPONENT_Cb), withchroma);
@@ -269,7 +276,13 @@ public:
 #endif
     if (printHexPsnr)
     {
-      if (useWPSNR)
+      if( printRprPsnr && replacePSNR )
+      {
+        addField( "xY-PSNR          ", "%-16" PRIx64 " ", hexValue( m_upscaledPSNR[ COMPONENT_Y ] / ( double ) getNumPic() ) );
+        addField( "xU-PSNR          ", "%-16" PRIx64 " ", hexValue( m_upscaledPSNR[ COMPONENT_Cb ] / ( double ) getNumPic() ), withchroma );
+        addField( "xV-PSNR          ", "%-16" PRIx64 " ", hexValue( m_upscaledPSNR[ COMPONENT_Cr ] / ( double ) getNumPic() ), withchroma );
+      }
+      else if (useWPSNR)
       {
         addField("xY-WPSNR         ", "%-16" PRIx64 " ", hexValue(getWPSNR(COMPONENT_Y)));
         addField("xU-WPSNR         ", "%-16" PRIx64 " ", hexValue(getWPSNR(COMPONENT_Cb)), withchroma);
@@ -278,10 +291,8 @@ public:
       else
       {
         addField("xY-PSNR          ", "%-16" PRIx64 " ", hexValue(getPsnr(COMPONENT_Y) / (double) getNumPic()));
-        addField("xU-PSNR          ", "%-16" PRIx64 " ", hexValue(getPsnr(COMPONENT_Cb) / (double) getNumPic()),
-                 withchroma);
-        addField("xV-PSNR          ", "%-16" PRIx64 " ", hexValue(getPsnr(COMPONENT_Cr) / (double) getNumPic()),
-                 withchroma);
+        addField("xU-PSNR          ", "%-16" PRIx64 " ", hexValue(getPsnr(COMPONENT_Cb) / (double) getNumPic()), withchroma);
+        addField("xV-PSNR          ", "%-16" PRIx64 " ", hexValue(getPsnr(COMPONENT_Cr) / (double) getNumPic()), withchroma);
       }
     }
 #if JVET_O0756_CALCULATE_HDRMETRICS
@@ -328,7 +339,7 @@ public:
     metrics=metricoss.str();
   }
 
-  void printSummary(const ChromaFormat chFmt, const bool printSequenceMSE, const bool printHexPsnr,
+  void printSummary(const ChromaFormat chFmt, const bool replacePSNR, const bool printSequenceMSE, const bool printHexPsnr,
                     const BitDepths &bitDepths, const std::string &sFilename)
   {
     FILE* pFile = fopen (sFilename.c_str(), "at");
@@ -338,7 +349,14 @@ public:
     switch (chFmt)
     {
     case ChromaFormat::_400:
-      fprintf(pFile, "%f\t %f\n", getBits() * dScale, getPsnr(COMPONENT_Y) / (double) getNumPic());
+      if( replacePSNR )
+      {
+        fprintf( pFile, "%f\t %f\n", getBits() * dScale, m_upscaledPSNR[ COMPONENT_Y ] / ( double ) getNumPic() );
+      }
+      else
+      {
+        fprintf( pFile, "%f\t %f\n", getBits() * dScale, getPsnr( COMPONENT_Y ) / ( double ) getNumPic() );
+      }
       break;
     case ChromaFormat::_420:
     case ChromaFormat::_422:
@@ -349,8 +367,16 @@ public:
 
         calculateCombinedValues(chFmt, PSNRyuv, mseYuv, bitDepths);
 
-        fprintf(pFile, "%f\t %f\t %f\t %f\t %f", getBits() * dScale, getPsnr(COMPONENT_Y) / (double) getNumPic(),
-                getPsnr(COMPONENT_Cb) / (double) getNumPic(), getPsnr(COMPONENT_Cr) / (double) getNumPic(), PSNRyuv);
+        if( replacePSNR )
+        {
+          fprintf( pFile, "%f\t %f\t %f\t %f\t %f", getBits() * dScale, m_upscaledPSNR[ COMPONENT_Y ] / ( double ) getNumPic(),
+            m_upscaledPSNR[ COMPONENT_Cb ] / ( double ) getNumPic(), m_upscaledPSNR[ COMPONENT_Cr ] / ( double ) getNumPic(), PSNRyuv );
+        }
+        else
+        {
+          fprintf( pFile, "%f\t %f\t %f\t %f\t %f", getBits() * dScale, getPsnr( COMPONENT_Y ) / ( double ) getNumPic(),
+            getPsnr( COMPONENT_Cb ) / ( double ) getNumPic(), getPsnr( COMPONENT_Cr ) / ( double ) getNumPic(), PSNRyuv );
+        }
 
         if (printSequenceMSE)
         {
